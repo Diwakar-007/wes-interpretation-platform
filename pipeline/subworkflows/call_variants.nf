@@ -25,6 +25,7 @@ workflow CALL_VARIANTS {
     BCFTOOLS_STATS(HARD_FILTER.out.vcf, fasta)
 
     emit:
-    vcf = HARD_FILTER.out.vcf    // tuple(meta, vcf.gz, tbi)
-    qc  = BCFTOOLS_STATS.out.stats
+    vcf   = HARD_FILTER.out.vcf    // tuple(meta, vcf.gz, tbi)
+    qc    = BCFTOOLS_STATS.out.stats
+    stats = BCFTOOLS_STATS.out.stats_tuple
 }

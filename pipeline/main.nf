@@ -5,11 +5,15 @@
  *   PREPROCESS        : FastQC, fastp, bwa mem, MarkDuplicates, BQSR
  *   CALL_VARIANTS     : HaplotypeCaller (gVCF, scattered) -> GenotypeGVCFs -> hard filters -> bcftools norm
  *   VEP_ANNOTATE      : Ensembl VEP + ClinVar + AlphaMissense + REVEL (only if --vep_cache is set)
+ *   ACMG_CLASSIFY     : ACMG classification + HPO-based gene ranking (only if --hpo_dir is set)
+ *   REPORT            : HTML + PDF report per sample
  *   QC                : mosdepth coverage + MultiQC report
  */
 
 include { PREPARE_INTERVALS } from './modules/prepare_intervals'
 include { VEP_ANNOTATE      } from './modules/vep'
+include { ACMG_CLASSIFY     } from './modules/acmg_classify'
+include { REPORT            } from './modules/report'
 include { MOSDEPTH          } from './modules/mosdepth'
 include { MULTIQC           } from './modules/multiqc'
 include { PREPROCESS        } from './subworkflows/preprocess'
@@ -26,7 +30,12 @@ workflow {
     ch_reads = channel.fromPath(params.input, checkIfExists: true)
         .splitCsv(header: true)
         .map { row ->
-            tuple([id: row.sample],
+            // optional columns: sex, indication, hpo_terms (separated by ';' inside the CSV cell)
+            def meta = [id: row.sample,
+                        sex: row.sex ?: '',
+                        indication: row.indication ?: '',
+                        hpo_terms: (row.hpo_terms ?: '').replace(';', ',')]
+            tuple(meta,
                   file(row.fastq_1, checkIfExists: true),
                   file(row.fastq_2, checkIfExists: true))
         }
@@ -65,6 +74,21 @@ workflow {
             channel.value(tuple(file(params.revel, checkIfExists: true), file("${params.revel}.tbi", checkIfExists: true)))
         )
         ch_qc = ch_qc.mix(VEP_ANNOTATE.out.report)
+
+        if (params.hpo_dir) {
+            ACMG_CLASSIFY(
+                VEP_ANNOTATE.out.vcf,
+                channel.value(file(params.loeuf, checkIfExists: true)),
+                channel.value(file(params.clinvar_index, checkIfExists: true)),
+                channel.value(file(params.hpo_dir, checkIfExists: true))
+            )
+            // gather each sample's classification + QC files (joined on the sample's meta map)
+            ch_report_input = ACMG_CLASSIFY.out.json
+                .join(MOSDEPTH.out.report_qc)
+                .join(PREPROCESS.out.md_metrics)
+                .join(CALL_VARIANTS.out.stats)
+            REPORT(ch_report_input)
+        }
     }
 
     MULTIQC(ch_qc.collect())

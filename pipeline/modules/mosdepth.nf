@@ -10,6 +10,7 @@ process MOSDEPTH {
 
     output:
     path "${meta.id}.*", emit: qc
+    tuple val(meta), path("${meta.id}.{mosdepth.summary.txt,thresholds.bed.gz}"), emit: report_qc
 
     script:
     """

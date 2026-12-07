@@ -26,6 +26,7 @@ workflow PREPROCESS {
     qc = FASTQC.out.zip.mix(FASTP.out.json, MARKDUPLICATES.out.metrics, BQSR.out.table)
 
     emit:
-    bam = BQSR.out.bam    // tuple(meta, bam, bai)
-    qc  = qc
+    bam        = BQSR.out.bam    // tuple(meta, bam, bai)
+    qc         = qc
+    md_metrics = MARKDUPLICATES.out.metrics_tuple
 }

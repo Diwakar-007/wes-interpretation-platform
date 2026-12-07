@@ -10,6 +10,7 @@ process BCFTOOLS_STATS {
 
     output:
     path "${meta.id}.bcftools_stats.txt", emit: stats
+    tuple val(meta), path("${meta.id}.bcftools_stats.txt"), emit: stats_tuple
 
     script:
     """

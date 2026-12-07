@@ -10,6 +10,7 @@ process MARKDUPLICATES {
     output:
     tuple val(meta), path("${meta.id}.md.bam"), path("${meta.id}.md.bai"), emit: bam
     path "${meta.id}.md_metrics.txt", emit: metrics
+    tuple val(meta), path("${meta.id}.md_metrics.txt"), emit: metrics_tuple
 
     script:
     def mem = task.memory.toGiga() - 1

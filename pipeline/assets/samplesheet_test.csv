@@ -1,2 +1,2 @@
-sample,fastq_1,fastq_2
-TEST01,/home/diwakar/ngs-data/test/fastq/test_R1.fastq.gz,/home/diwakar/ngs-data/test/fastq/test_R2.fastq.gz
+sample,fastq_1,fastq_2,sex,indication,hpo_terms
+TEST01,/home/diwakar/ngs-data/test/fastq/test_R1.fastq.gz,/home/diwakar/ngs-data/test/fastq/test_R2.fastq.gz,Not provided,Recurrent chest infections and poor weight gain,HP:0002110;HP:0001738;HP:0012236
