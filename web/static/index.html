@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ExomeLens · WES interpretation</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%230f4c5c'/><path d='M10 9c8 4 4 10 12 14M22 9c-8 4-4 10-12 14' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="currentColor"/><path d="M10 9c8 4 4 10 12 14M22 9c-8 4-4 10-12 14" stroke="white" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>
+      <span>ExomeLens</span>
+    </a>
+    <nav>
+      <a href="#/" data-nav="new">New analysis</a>
+      <a href="#/jobs" data-nav="jobs">Analyses</a>
+    </nav>
+  </header>
+  <div class="ruo-strip">Research and educational use only · not for clinical diagnosis</div>
+  <main id="view" class="container" aria-live="polite"></main>
+  <footer class="footer container">
+    FASTQ → GATK → VEP → ACMG/AMP (Bayesian points) → HPO-driven ranking ·
+    <a href="https://github.com/Diwakar-007/wes-interpretation-platform" target="_blank" rel="noopener">source on GitHub</a>
+  </footer>
+  <div id="drawer" class="drawer" hidden>
+    <div class="drawer-backdrop" data-close></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <button class="icon-btn drawer-close" data-close aria-label="Close">✕</button>
+      <div id="drawer-body"></div>
+    </aside>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -13,3 +13,8 @@ dependencies:
   - jinja2                 # HTML templates
   - weasyprint             # HTML/CSS -> PDF
   - fonts-conda-ecosystem  # fonts for PDF rendering inside the env
+  # web app
+  - fastapi
+  - uvicorn
+  - python-multipart       # file uploads
+  - httpx                  # FastAPI TestClient

@@ -1,0 +1,214 @@
+"""FastAPI application: REST API under /api, single-page frontend served from /.
+
+Run:  uvicorn app.main:app --port 8000   (from the web/ folder, in the 'wesapp' env)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config as C
+from .jobs import JobStore, Runner, Worker
+from .runner import job_dir, run_job
+
+SAMPLE_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+HPO_RE = re.compile(r"^HP:\d{7}$")
+STATIC = Path(__file__).resolve().parent.parent / "static"
+
+# Consequences shown in the browser by default (a full exome has ~60k records; most are intronic)
+SHOWN_CONSEQUENCES = {
+    "stop_gained", "frameshift_variant", "splice_acceptor_variant", "splice_donor_variant", "start_lost",
+    "stop_lost", "missense_variant", "inframe_insertion", "inframe_deletion", "protein_altering_variant",
+    "splice_region_variant", "splice_donor_5th_base_variant", "splice_donor_region_variant",
+    "splice_polypyrimidine_tract_variant", "synonymous_variant",
+}
+
+
+class OntologyProvider:
+    """Loads the HPO ontology once, on first use (takes ~2 s)."""
+
+    def __init__(self, hpo_dir: Path):
+        self.hpo_dir = hpo_dir
+        self._ontology = None
+        self._lock = threading.Lock()
+
+    def get(self):
+        with self._lock:
+            if self._ontology is None:
+                from wesinterp.hpo import load_ontology
+                self._ontology = load_ontology(self.hpo_dir / "hp.obo")
+            return self._ontology
+
+
+def _save_upload(upload: UploadFile, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as fh:
+        shutil.copyfileobj(upload.file, fh, length=16 * 1024 * 1024)
+
+
+def _log_tail(job_id: str, n: int = 40) -> str:
+    log = job_dir(job_id) / "job.log"
+    if not log.exists():
+        return ""
+    with open(log, "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        fh.seek(max(0, size - 20000))
+        lines = fh.read().decode(errors="replace").splitlines()
+    return "\n".join(lines[-n:])
+
+
+def _public(job: dict) -> dict:
+    out = dict(job)
+    out["hpo_terms"] = [t for t in job["hpo_terms"].split(",") if t]
+    out["has_report"] = (job_dir(job["id"]) / "output" / "report.pdf").exists()
+    return out
+
+
+def create_app(runner: Runner = run_job, db_path: Path | None = None,
+               ontology: OntologyProvider | None = None, start_worker: bool = True) -> FastAPI:
+    store = JobStore(db_path or C.DB_PATH)
+    worker = Worker(store, runner)
+    onto = ontology or OntologyProvider(C.HPO_DIR)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if start_worker:
+            worker.start()
+        yield
+
+    app = FastAPI(title="WES Interpretation Platform", version="0.1.0", lifespan=lifespan)
+    app.state.store, app.state.worker = store, worker
+
+    def get_job_or_404(job_id: str) -> dict:
+        if not re.fullmatch(r"[0-9a-f]{12}", job_id):
+            raise HTTPException(404, "Job not found")
+        job = store.get(job_id)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        return job
+
+    # ---------------------------------------------------------------- API
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "queued": worker.queue.qsize()}
+
+    @app.get("/api/hpo/search")
+    def hpo_search(q: str, limit: int = 12):
+        if len(q.strip()) < 2:
+            return []
+        return [{"id": tid, "name": name} for tid, name in onto.get().search(q, limit=min(limit, 30))]
+
+    @app.post("/api/jobs", status_code=201)
+    def create_job(
+        mode: str = Form(...),
+        sample_id: str = Form(...),
+        sex: str = Form(""),
+        indication: str = Form(""),
+        hpo_terms: str = Form(""),
+        vcf: UploadFile | None = File(None),
+        fastq_1: UploadFile | None = File(None),
+        fastq_2: UploadFile | None = File(None),
+        bed: UploadFile | None = File(None),
+    ):
+        if mode not in ("vcf", "fastq"):
+            raise HTTPException(400, "mode must be 'vcf' or 'fastq'")
+        if not SAMPLE_RE.match(sample_id):
+            raise HTTPException(400, "Sample ID: 1-40 letters, digits, '_' or '-'")
+        terms = [t.strip() for t in hpo_terms.split(",") if t.strip()]
+        bad = [t for t in terms if not HPO_RE.match(t)]
+        if bad:
+            raise HTTPException(400, f"Invalid HPO term(s): {', '.join(bad)}")
+        if mode == "vcf" and not vcf:
+            raise HTTPException(400, "Upload a VCF file")
+        if mode == "fastq" and not (fastq_1 and fastq_2):
+            raise HTTPException(400, "Upload both FASTQ files (R1 and R2)")
+
+        job = store.create(mode, sample_id, sex[:30], indication[:500], ",".join(terms))
+        inp = job_dir(job["id"]) / "input"
+        if mode == "vcf":
+            _save_upload(vcf, inp / "input.vcf")
+        else:
+            _save_upload(fastq_1, inp / "R1.fastq.gz")
+            _save_upload(fastq_2, inp / "R2.fastq.gz")
+            if bed:
+                _save_upload(bed, inp / "targets.bed")
+        worker.submit(job["id"])
+        return _public(store.get(job["id"]))
+
+    @app.post("/api/demo", status_code=201)
+    def create_demo():
+        job = store.create("vcf", **C.DEMO)
+        inp = job_dir(job["id"]) / "input"
+        inp.mkdir(parents=True, exist_ok=True)
+        shutil.copy(C.DEMO_VCF, inp / "input.vcf")
+        worker.submit(job["id"])
+        return _public(job)
+
+    @app.get("/api/jobs")
+    def list_jobs():
+        return [_public(j) for j in store.list()]
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str):
+        job = _public(get_job_or_404(job_id))
+        job["log_tail"] = _log_tail(job_id)
+        return job
+
+    @app.get("/api/jobs/{job_id}/results")
+    def get_results(job_id: str, all: bool = False):
+        get_job_or_404(job_id)
+        path = job_dir(job_id) / "output" / "result.acmg.json"
+        if not path.exists():
+            raise HTTPException(404, "Results not ready")
+        data = json.loads(path.read_text())
+        total = len(data["variants"])
+        if not all:
+            in_candidates = {(k, c["gene"]) for c in data.get("candidates", []) for k in c["variants"]}
+            data["variants"] = [
+                v for v in data["variants"]
+                if (f"{v['chrom']}-{v['pos']}-{v['ref']}-{v['alt']}", v["gene"]) in in_candidates
+                or v["classification"] in ("Pathogenic", "Likely pathogenic")
+                or (v.get("biotype") == "protein_coding" and set(v["consequence"]) & SHOWN_CONSEQUENCES)
+            ]
+        data["total_records"] = total
+        return data
+
+    def _output_file(job_id: str, name: str, media: str):
+        get_job_or_404(job_id)
+        path = job_dir(job_id) / "output" / name
+        if not path.exists():
+            raise HTTPException(404, f"{name} not available")
+        return FileResponse(path, media_type=media, filename=None if media == "text/html" else name)
+
+    @app.get("/api/jobs/{job_id}/report.pdf")
+    def report_pdf(job_id: str):
+        job = get_job_or_404(job_id)
+        resp = _output_file(job_id, "report.pdf", "application/pdf")
+        resp.headers["Content-Disposition"] = f'inline; filename="{job["sample_id"]}_report.pdf"'
+        return resp
+
+    @app.get("/api/jobs/{job_id}/report.html")
+    def report_html(job_id: str):
+        return _output_file(job_id, "report.html", "text/html")
+
+    @app.get("/api/jobs/{job_id}/variants.tsv")
+    def variants_tsv(job_id: str):
+        return _output_file(job_id, "result.acmg.tsv", "text/tab-separated-values")
+
+    # ---------------------------------------------------------------- frontend
+    if STATIC.exists():
+        app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+    return app
+
+
+app = create_app()
