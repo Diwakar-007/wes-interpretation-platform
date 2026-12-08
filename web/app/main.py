@@ -9,6 +9,8 @@ import json
 import re
 import shutil
 import threading
+import time
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -49,10 +51,19 @@ class OntologyProvider:
             return self._ontology
 
 
-def _save_upload(upload: UploadFile, dest: Path) -> None:
+class UploadTooLarge(Exception):
+    pass
+
+
+def _save_upload(upload: UploadFile, dest: Path, max_bytes: int | None = None) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
     with open(dest, "wb") as fh:
-        shutil.copyfileobj(upload.file, fh, length=16 * 1024 * 1024)
+        while chunk := upload.file.read(16 * 1024 * 1024):
+            written += len(chunk)
+            if max_bytes is not None and written > max_bytes:
+                raise UploadTooLarge
+            fh.write(chunk)
 
 
 def _log_tail(job_id: str, n: int = 40) -> str:
@@ -74,16 +85,50 @@ def _public(job: dict) -> dict:
     return out
 
 
+def purge_old_jobs(store: JobStore, ttl_hours: float, keep: set[str] = frozenset()) -> int:
+    """Delete finished jobs (database row and files) older than ttl_hours. Returns the number removed."""
+    removed = 0
+    for job in store.older_than(time.time() - ttl_hours * 3600):
+        if job["id"] in keep:
+            continue
+        shutil.rmtree(job_dir(job["id"]), ignore_errors=True)
+        store.delete(job["id"])
+        removed += 1
+    return removed
+
+
 def create_app(runner: Runner = run_job, db_path: Path | None = None,
-               ontology: OntologyProvider | None = None, start_worker: bool = True) -> FastAPI:
+               ontology: OntologyProvider | None = None, start_worker: bool = True,
+               public: bool | None = None) -> FastAPI:
     store = JobStore(db_path or C.DB_PATH)
     worker = Worker(store, runner)
     onto = ontology or OntologyProvider(C.HPO_DIR)
+    public = C.PUBLIC if public is None else public
+
+    def current_demo() -> dict | None:
+        """Most recent demo job that finished or is still on its way (public mode shares one demo result)."""
+        for job in store.list(limit=1000):
+            if job["sample_id"] == C.DEMO["sample_id"] and job["status"] in ("done", "running", "queued"):
+                return job
+        return None
+
+    def janitor() -> None:
+        while True:
+            try:
+                demo = current_demo()
+                n = purge_old_jobs(store, C.JOB_TTL_HOURS, keep={demo["id"]} if demo else set())
+                if n:
+                    print(f"[janitor] removed {n} job(s) older than {C.JOB_TTL_HOURS} h", flush=True)
+            except Exception:  # noqa: BLE001 - the janitor must never die
+                traceback.print_exc()
+            time.sleep(3600)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if start_worker:
             worker.start()
+            if public:
+                threading.Thread(target=janitor, name="janitor", daemon=True).start()
         yield
 
     app = FastAPI(title="WES Interpretation Platform", version="0.1.0", lifespan=lifespan)
@@ -101,6 +146,14 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
     @app.get("/api/health")
     def health():
         return {"status": "ok", "queued": worker.queue.qsize()}
+
+    @app.get("/api/config")
+    def ui_config():
+        return {"public": public, "modes": ["vcf"] if public else ["vcf", "fastq"],
+                "max_vcf_mb": C.MAX_VCF_MB if public else None,
+                "max_variants": C.MAX_VARIANTS if public else None,
+                "job_ttl_hours": C.JOB_TTL_HOURS if public else None,
+                "annotation_note": C.ANNOTATION_NOTE}
 
     @app.get("/api/hpo/search")
     def hpo_search(q: str, limit: int = 12):
@@ -122,6 +175,11 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
     ):
         if mode not in ("vcf", "fastq"):
             raise HTTPException(400, "mode must be 'vcf' or 'fastq'")
+        if public and mode == "fastq":
+            raise HTTPException(403, "FASTQ analysis is not available on the hosted demo. "
+                                     "Run the pipeline locally (see the GitHub README).")
+        if public and worker.queue.qsize() >= C.MAX_QUEUED:
+            raise HTTPException(429, "The server is busy. Please try again in a few minutes.")
         if not SAMPLE_RE.match(sample_id):
             raise HTTPException(400, "Sample ID: 1-40 letters, digits, '_' or '-'")
         terms = [t.strip() for t in hpo_terms.split(",") if t.strip()]
@@ -136,7 +194,13 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
         job = store.create(mode, sample_id, sex[:30], indication[:500], ",".join(terms))
         inp = job_dir(job["id"]) / "input"
         if mode == "vcf":
-            _save_upload(vcf, inp / "input.vcf")
+            try:
+                _save_upload(vcf, inp / "input.vcf", C.MAX_VCF_MB * 1024 * 1024 if public else None)
+            except UploadTooLarge:
+                shutil.rmtree(job_dir(job["id"]), ignore_errors=True)
+                store.delete(job["id"])
+                raise HTTPException(413, f"The VCF is larger than {C.MAX_VCF_MB} MB. Compress it (.vcf.gz) "
+                                         "or keep only exonic variants.") from None
         else:
             _save_upload(fastq_1, inp / "R1.fastq.gz")
             _save_upload(fastq_2, inp / "R2.fastq.gz")
@@ -147,6 +211,8 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
 
     @app.post("/api/demo", status_code=201)
     def create_demo():
+        if public and (existing := current_demo()):
+            return _public(existing)
         job = store.create("vcf", **C.DEMO)
         inp = job_dir(job["id"]) / "input"
         inp.mkdir(parents=True, exist_ok=True)
@@ -155,8 +221,12 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
         return _public(job)
 
     @app.get("/api/jobs")
-    def list_jobs():
-        return [_public(j) for j in store.list()]
+    def list_jobs(ids: str = ""):
+        if not public:
+            return [_public(j) for j in store.list()]
+        # Hosted mode: a browser only sees the jobs it created (their IDs are kept in localStorage)
+        wanted = [i for i in ids.split(",") if re.fullmatch(r"[0-9a-f]{12}", i)][:100]
+        return [_public(j) for j in store.get_many(wanted)]
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):

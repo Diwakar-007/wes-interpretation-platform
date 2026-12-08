@@ -7,6 +7,15 @@ const CLASS_CSS = { "Pathogenic": "p", "Likely pathogenic": "lp", "Uncertain sig
 const CLASS_ORDER = ["Pathogenic", "Likely pathogenic", "Uncertain significance", "Likely benign", "Benign"];
 const SHORT = { "Pathogenic": "P", "Likely pathogenic": "LP", "Uncertain significance": "VUS", "Likely benign": "LB", "Benign": "B" };
 let pollTimer = null;
+let CONFIG = { public: false, modes: ["vcf", "fastq"] };
+
+/* Hosted mode: each browser keeps the IDs of the jobs it created; the server lists only those. */
+const MY_JOBS = "exomelens.jobs";
+const myJobs = () => { try { return JSON.parse(localStorage.getItem(MY_JOBS) || "[]"); } catch (_) { return []; } };
+const rememberJob = id => {
+  try { localStorage.setItem(MY_JOBS, JSON.stringify([id, ...myJobs().filter(x => x !== id)].slice(0, 50))); }
+  catch (_) { /* private browsing: the job link still works */ }
+};
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -51,11 +60,19 @@ function renderNew() {
   view.innerHTML = `
   <div class="page-head"><div>
     <h1>New analysis</h1>
-    <div class="muted">Upload a VCF (minutes) or paired FASTQ files (hours), describe the patient's phenotype, and get ACMG-classified, phenotype-ranked variants with a PDF report.</div>
+    <div class="muted">${CONFIG.public
+      ? "Upload a GRCh38 VCF, describe the patient's phenotype, and get ACMG-classified, phenotype-ranked variants with a PDF report in a few minutes."
+      : "Upload a VCF (minutes) or paired FASTQ files (hours), describe the patient's phenotype, and get ACMG-classified, phenotype-ranked variants with a PDF report."}</div>
   </div></div>
+  ${CONFIG.public ? `<div class="alert vus" style="margin-bottom:16px;font-size:13px"><b>Public demo server.</b>
+    Do not upload identifiable patient data. Use public test data such as GIAB or 1000 Genomes samples.
+    Uploads and results are deleted automatically after ${CONFIG.job_ttl_hours} hours. Only this browser can see its analyses.
+    Limits: ${CONFIG.max_vcf_mb} MB and ${CONFIG.max_variants.toLocaleString()} variants per VCF; FASTQ analysis needs a
+    <a href="https://github.com/Diwakar-007/wes-interpretation-platform#quick-start" target="_blank" rel="noopener">local install</a>.
+    ${CONFIG.annotation_note ? `<div style="margin-top:6px">${esc(CONFIG.annotation_note)}</div>` : ""}</div>` : ""}
   <div class="grid-2">
     <form id="form" class="card stack" novalidate>
-      <div>
+      <div ${CONFIG.modes.length < 2 ? "hidden" : ""}>
         <span class="field-label">Input type</span>
         <div class="seg" role="group" aria-label="Input type">
           <button type="button" data-mode="vcf" aria-pressed="true">VCF</button>
@@ -194,7 +211,7 @@ function renderNew() {
     xhr.onload = () => {
       btn.disabled = false; status.textContent = "";
       let body = {}; try { body = JSON.parse(xhr.responseText); } catch (_) { /* ignore */ }
-      if (xhr.status === 201) location.hash = `#/job/${body.id}`;
+      if (xhr.status === 201) { rememberJob(body.id); location.hash = `#/job/${body.id}`; }
       else { err.textContent = body.detail || `Upload failed (${xhr.status})`; err.hidden = false; }
     };
     xhr.onerror = () => { btn.disabled = false; status.textContent = ""; err.textContent = "Network error during upload"; err.hidden = false; };
@@ -203,7 +220,7 @@ function renderNew() {
 
   $("#demo").addEventListener("click", async ev => {
     ev.target.disabled = true;
-    try { const j = await api("/api/demo", { method: "POST" }); location.hash = `#/job/${j.id}`; }
+    try { const j = await api("/api/demo", { method: "POST" }); rememberJob(j.id); location.hash = `#/job/${j.id}`; }
     catch (e) { ev.target.disabled = false; alertError(e.message); }
   });
 }
@@ -214,11 +231,11 @@ function alertError(msg) {
 
 /* ------------------------------------------------------------------ analyses list */
 async function renderJobs() {
-  view.innerHTML = `<div class="page-head"><div><h1>Analyses</h1><div class="muted">Jobs run one at a time, in order.</div></div>
+  view.innerHTML = `<div class="page-head"><div><h1>Analyses</h1><div class="muted">Jobs run one at a time, in order.${CONFIG.public ? " Only analyses started from this browser are listed." : ""}</div></div>
     <a class="btn btn-primary" href="#/">New analysis</a></div><div class="card" id="jobs"><span class="spinner"></span></div>`;
   const draw = async () => {
     try {
-      const jobs = await api("/api/jobs");
+      const jobs = await api(CONFIG.public ? `/api/jobs?ids=${myJobs().join(",")}` : "/api/jobs");
       $("#jobs").innerHTML = !jobs.length ? `<div class="empty">No analyses yet. <a href="#/">Start one</a> or run the demo.</div>` : `
         <div class="table-wrap"><table><thead><tr><th>Sample</th><th>Input</th><th>Status</th><th>Step</th><th>Phenotypes</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${jobs.map(j => `<tr class="click" data-id="${j.id}">
@@ -450,4 +467,7 @@ function closeDrawer() { $("#drawer").hidden = true; }
 document.addEventListener("click", e => { if (e.target.closest("[data-close]")) closeDrawer(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
-route();
+(async () => {
+  try { CONFIG = await api("/api/config"); } catch (_) { /* older server: keep defaults */ }
+  route();
+})();

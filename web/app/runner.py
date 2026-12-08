@@ -61,9 +61,9 @@ def _open_text(path: Path):
     return gzip.open(path, "rt") if magic == b"\x1f\x8b" else open(path)
 
 
-def prepare_vcf(src: Path, dst: Path) -> int:
+def prepare_vcf(src: Path, dst: Path, max_variants: int | None = None) -> int:
     """Copy the uploaded VCF as plain text, adding the 'chr' prefix if contigs are named 1, 2, ..., MT.
-    Returns the number of variant lines."""
+    Returns the number of variant lines. Raises ValueError above max_variants (hosted mode)."""
     def fix(chrom: str) -> str:
         if chrom.startswith("chr"):
             return chrom
@@ -80,6 +80,10 @@ def prepare_vcf(src: Path, dst: Path) -> int:
                 chrom, rest = line.split("\t", 1)
                 line = f"{fix(chrom)}\t{rest}"
                 n += 1
+                if max_variants is not None and n > max_variants:
+                    raise ValueError(f"The VCF has more than {max_variants:,} variants, the limit on the hosted "
+                                     "demo. Keep only exonic variants (e.g. bcftools view -R exome.bed) "
+                                     "or run the platform locally.")
             fout.write(line)
     if n == 0:
         raise ValueError("The uploaded VCF contains no variant lines.")
@@ -130,7 +134,7 @@ def run_vcf_job(job: dict, progress: Progress) -> None:
     out.mkdir(exist_ok=True)
 
     progress("Checking and normalising VCF", 0.05)
-    n = prepare_vcf(d / "input" / "input.vcf", work / "input.chr.vcf")
+    n = prepare_vcf(d / "input" / "input.vcf", work / "input.chr.vcf", C.MAX_VARIANTS if C.PUBLIC else None)
     with open(log, "a") as fh:
         fh.write(f"Uploaded VCF: {n} variant lines\n")
     _run(["bcftools", "norm", "-m", "-any", "-f", C.FASTA, "-c", "w", "-Oz",

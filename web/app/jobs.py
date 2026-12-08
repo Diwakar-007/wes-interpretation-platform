@@ -74,6 +74,24 @@ class JobStore:
             rows = c.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
 
+    def get_many(self, job_ids: list[str]) -> list[dict]:
+        if not job_ids:
+            return []
+        with self._conn() as c:
+            rows = c.execute(f"SELECT * FROM jobs WHERE id IN ({','.join('?' * len(job_ids))}) "
+                             "ORDER BY created DESC", job_ids).fetchall()
+        return [dict(r) for r in rows]
+
+    def older_than(self, cutoff: float) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM jobs WHERE created < ? AND status IN ('done', 'failed')",
+                             (cutoff,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete(self, job_id: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+
 
 # runner(job, report_progress) -> None ; report_progress(step_label, fraction_0_to_1)
 Runner = Callable[[dict, Callable[[str, float], None]], None]

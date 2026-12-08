@@ -96,3 +96,66 @@ def test_failed_job_records_error(client):
 def test_unknown_job_404(client):
     assert client.get("/api/jobs/doesnotexist").status_code == 404
     assert client.get("/api/jobs/../../etc").status_code == 404
+
+
+# ------------------------------------------------------------------ hosted (public) mode
+
+@pytest.fixture
+def public_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr("app.runner.C.JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(C, "MAX_VCF_MB", 1)
+    monkeypatch.setattr(C, "DEMO_VCF", _write(tmp_path / "demo.vcf", "##fileformat=VCFv4.2\n"))
+    app = create_app(runner=fake_runner, db_path=tmp_path / "jobs.db", ontology=FakeOntology(), public=True)
+    with TestClient(app) as c:
+        yield c
+
+
+def _write(path, text):
+    path.write_text(text)
+    return path
+
+
+def _submit(client, sample="S1", content=b"##fileformat=VCFv4.2\n"):
+    return client.post("/api/jobs", data={"mode": "vcf", "sample_id": sample}, files={"vcf": ("a.vcf", content)})
+
+
+def test_public_config_and_fastq_blocked(public_client):
+    cfg = public_client.get("/api/config").json()
+    assert cfg["public"] is True and cfg["modes"] == ["vcf"]
+    r = public_client.post("/api/jobs", data={"mode": "fastq", "sample_id": "S1"},
+                           files={"fastq_1": ("r1.fq.gz", b"x"), "fastq_2": ("r2.fq.gz", b"x")})
+    assert r.status_code == 403
+
+
+def test_public_upload_size_limit(public_client):
+    r = _submit(public_client, content=b"#" * (1024 * 1024 + 10))
+    assert r.status_code == 413
+    assert public_client.app.state.store.list() == []          # the rejected job leaves nothing behind
+
+
+def test_public_job_list_is_per_browser(public_client):
+    a = _submit(public_client, "A").json()["id"]
+    b = _submit(public_client, "B").json()["id"]
+    assert public_client.get("/api/jobs").json() == []         # nothing without IDs
+    listed = public_client.get("/api/jobs", params={"ids": f"{a},nothex,../x"}).json()
+    assert [j["id"] for j in listed] == [a]
+    assert b not in {j["id"] for j in listed}
+
+
+def test_public_demo_is_shared(public_client):
+    first = public_client.post("/api/demo").json()["id"]
+    _wait(public_client, first)
+    assert public_client.post("/api/demo").json()["id"] == first
+
+
+def test_purge_old_jobs(public_client):
+    from app.main import purge_old_jobs
+    from app.runner import job_dir
+    store = public_client.app.state.store
+    old = _wait(public_client, _submit(public_client, "OLD").json()["id"])
+    keep = _wait(public_client, _submit(public_client, "KEEP").json()["id"])
+    assert job_dir(old["id"]).exists()
+    assert purge_old_jobs(store, ttl_hours=-1, keep={keep["id"]}) == 1
+    assert store.get(old["id"]) is None and not job_dir(old["id"]).exists()
+    assert store.get(keep["id"]) is not None
