@@ -1,43 +1,143 @@
-# WES Interpretation Platform
+# ExomeLens: WES interpretation platform
 
-An end-to-end whole-exome sequencing (WES) platform. A user uploads paired FASTQ files, the pipeline
-produces a VCF, and the user adds HPO phenotypes. The platform then ranks candidate variants,
-applies ACMG/AMP classification and generates a clinical-style PDF report.
+[![CI](https://github.com/Diwakar-007/wes-interpretation-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Diwakar-007/wes-interpretation-platform/actions/workflows/ci.yml)
 
-> Status: work in progress (portfolio / learning project, not for clinical use).
+ExomeLens is an end-to-end germline whole-exome sequencing (WES) platform. You can upload **FASTQ or VCF** files and add the patient's
+phenotypes as **HPO terms**. It then produces an **ACMG/AMP-classified, phenotype-ranked variant list** and a **clinical-style PDF
+report**, all through a web interface.
 
-## Architecture
+The platform is built to run on a 16 GB laptop and validated against public truth sets (see [Validation](#validation)).
+
+> Research and portfolio project. **Not for clinical use.**
+
+## What it does
 
 ```
-FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► HaplotypeCaller ─► filter/normalise ─► VEP
-                                                                                              │
-          HPO phenotypes ─► gene ranking ─┐                                                    ▼
-                                          ├──► ACMG engine (Bayesian points) ─► review UI ─► PDF report
-                     annotated variants ──┘
+FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► HaplotypeCaller (gVCF, scattered) ─► hard filters ─► VEP
+                                                                                                         │
+     HPO phenotypes ─► phenotype similarity (Resnik) ─┐                                                   ▼
+                                                      ├─► ACMG engine (Bayesian points) ─► ranked candidates ─► PDF report
+                         annotated variants ──────────┘
 ```
+
+| Layer | Implementation |
+|---|---|
+| **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller, mosdepth + MultiQC QC |
+| **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint |
+| **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 10 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system |
+| **Phenotype ranking** | HPO ontology parser; Resnik information-content similarity; inheritance- and zygosity-aware gene scores |
+| **Report** | Jinja2 + WeasyPrint PDF: primary findings, evidence tables, carrier findings, QC, methods, limitations |
+| **Web app** (`web/`) | FastAPI + SQLite job queue + background worker; vanilla-JS single-page UI (upload, HPO autocomplete, results, evidence drawer) |
+
+### ACMG criteria automated
+
+| Criterion | Rule |
+|---|---|
+| PVS1 | Null variant (nonsense, frameshift, canonical splice, start-lost) where **LoF is a known disease mechanism**: ClinGen haploinsufficiency 3 / autosomal recessive 30, ≥ 3 other pathogenic truncating ClinVar variants (leave-one-out), or gnomAD LOEUF < 0.6. Downgraded for last-exon truncations (NMD escape) and start-lost |
+| PS1 / PM5 | Same amino-acid change / different change at the same residue as a ClinVar P/LP missense variant (excluding the variant itself) |
+| PM2_Supporting | Absent or popmax AF < 0.01% in gnomAD (ClinGen SVI 2020) |
+| PM4 | In-frame indel or stop-loss |
+| PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) |
+| BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%) |
+| BP7 | Synonymous outside the splice region |
+
+Criteria that need case-level or literature data (PS2/PM6 de novo, PS3/BS3 functional, PS4, PP1 segregation) are left
+for the analyst. The report says so.
+
+## Validation
+
+### ACMG engine vs ClinVar expert panels
+
+[`validation/acmg/`](validation/acmg/RESULTS.md): **22,672** variants reviewed by a ClinGen expert panel or in a practice guideline
+(3–4★), plus a 9,000-variant 2★ sample. The engine never sees ClinVar's classification of the variant being tested:
+the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 leave the variant itself out.
+
+| ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
+|---|---:|---:|---:|
+| **P/LP** (12,845) | **9,141** | 3,688 | 16 |
+| **VUS** (4,083) | 240 | 3,626 | 217 |
+| **B/LB** (5,744) | 9 | 2,989 | **2,746** |
+
+- **Precision for P/LP: 97.3%.** When the engine calls a variant pathogenic, an expert panel agrees.
+- **Sensitivity for P/LP: 71.2%** overall, **93.9%** for truncating variants, 26.1% for missense.
+- **Serious errors are rare:** 16 pathogenic variants were called benign and 9 benign variants were called pathogenic, out of 18,589.
+
+**What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
+Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
+their carriers aren't depleted in gnomAD, and LOEUF measures population intolerance rather than disease mechanism.
+Replacing it with ClinGen dosage curations and ClinVar truncating-variant evidence raised sensitivity to **71.2%**
+and precision from 89.1% to **97.3%**.
+
+Missense variants stay hard, as expected for any annotation-only tool: their strongest evidence (functional
+assays, segregation, case counts) isn't in the VCF.
+
+### Variant calling vs GIAB HG002
+
+[`validation/giab/`](validation/giab/): the HG002 exome (Agilent SureSelect v5, HiSeq 2×125 bp, downsampled to 30 M read
+pairs), run through the full pipeline from FASTQ and compared with the **GIAB v4.2.1** truth set using **hap.py**. The evaluated region is the
+MANE Select coding exons ±10 bp within the GIAB high-confidence regions (34.4 Mb).
+
+*Results pending; the run is in progress.*
+
+### Tests
+
+The CI runs on every push: 44 tests for the ACMG engine, HPO ranking and report, 10 web API tests, and `nextflow lint`.
+
+## Quick start (Ubuntu / WSL2)
+
+```bash
+# tools and environments
+bash scripts/setup/01_install_tools.sh          # Miniforge, conda env 'ngs', Nextflow
+bash scripts/setup/03_download_grch38.sh        # GRCh38 + BWA index + BQSR known sites (~11 GB)
+bash scripts/setup/04_install_vep.sh
+bash scripts/setup/05_download_annotation.sh    # VEP cache, ClinVar, REVEL, AlphaMissense, gnomAD constraint, HPO (~40 GB)
+bash scripts/setup/06_setup_interpretation.sh   # wesapp env + ClinVar indexes
+bash scripts/setup/09_pvs1_resources.sh         # ClinGen dosage + ClinVar truncating-variant index
+bash scripts/setup/08_install_web.sh
+
+# web app -> http://localhost:8000  (try "Run demo case")
+bash web/run_web.sh
+
+# command line: pipeline on an exome
+nextflow run pipeline/main.nf -profile grch38,conda \
+    --input samples.csv --intervals capture_targets.bed --outdir results/
+
+# command line: classify an annotated VCF
+wesinterp classify --vcf sample.vep.vcf.gz --out sample.acmg.tsv --json sample.acmg.json \
+    --loeuf gnomad.v4.1.constraint_metrics.tsv --clinvar-index clinvar_protein_index.tsv.gz \
+    --hpo-dir hpo/ --hpo-terms HP:0002110,HP:0001738 --candidates candidates.tsv
+```
+
+Samplesheet columns: `sample,fastq_1,fastq_2,sex,indication,hpo_terms` (HPO terms separated by `;`).
+
+## Repository layout
 
 | Folder | Contents |
 |---|---|
-| `pipeline/` | Nextflow DSL2 pipeline: FASTQ → annotated VCF |
-| `interpretation/` | Python package: VCF parsing, HPO ranking, ACMG criteria |
-| `reporting/` | Report templates and PDF generation |
-| `web/` | FastAPI web app (upload, job status, review, report) |
-| `validation/` | Benchmarking against GIAB truth sets with hap.py |
-| `envs/`, `containers/` | Reproducible software environments |
-| `scripts/setup/` | Installation and reference download scripts |
+| `pipeline/` | Nextflow pipeline: modules, subworkflows, profiles (`test`, `test_grch38`, `grch38`, `conda`) |
+| `interpretation/` | `wesinterp` Python package: VCF reader, ACMG criteria and classifier, HPO, prioritisation, report |
+| `web/` | FastAPI app, job queue, runner, static UI, API tests |
+| `validation/` | GIAB benchmark (`giab/`) and ClinVar ACMG validation (`acmg/`) |
+| `envs/` | Conda environments (`ngs`, `vep`, `wesapp`) |
+| `scripts/setup/` | Installation and data download scripts |
 
-Data lives outside the repo in `~/ngs-data/` (`refs/`, `test/`, `runs/`).
+Data lives outside the repository in `~/ngs-data/` (references, annotation, runs, web jobs).
 
-## Setup (Ubuntu / WSL2)
+## Design for a laptop
 
-```bash
-bash scripts/setup/01_install_tools.sh       # Miniforge, conda env 'ngs', Nextflow
-conda activate ngs
-bash scripts/setup/02_download_test_data.sh  # tiny chr22 test set (MB)
-bash scripts/setup/03_download_grch38.sh     # GRCh38 + BWA index + known sites (~11 GB)
-```
+The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
+- HaplotypeCaller is scattered over balanced interval shards, with memory capped per task.
+- Classic `bwa mem` is used, with process labels sized for 8 threads.
+- All annotation is offline: VEP cache, tabix-indexed plugin files and local ClinVar indexes.
+- A single background worker in the web app makes sure that only one analysis uses the CPU at a time.
 
-## Hardware target
+## Limitations
 
-Designed to run on a 16 GB RAM / 4-core laptop (WSL2 limited to 12 GB): classic `bwa mem`,
-HaplotypeCaller restricted to exome target intervals, and the offline VEP cache.
+- No CNV or structural-variant calling, no mitochondrial or repeat-expansion analysis.
+- No splicing predictor yet (e.g. SpliceAI), so non-canonical splice variants get no PP3.
+- ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.
+- Singleton analysis only (no trio de novo or segregation evidence).
+
+## Author
+
+Diwakar ([@Diwakar-007](https://github.com/Diwakar-007)), bioinformatician. Built as a portfolio project in clinical genomics.
