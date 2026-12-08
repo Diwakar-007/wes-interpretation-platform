@@ -10,7 +10,9 @@ fetch() {   # fetch <url> <output path>
   local url=$1 out=$2
   if [ -f "$out.done" ]; then echo "[skip] $(basename "$out")"; return; fi
   echo "[download] $(basename "$out")"
-  aria2c -x16 -s16 -c --file-allocation=none --summary-interval=60 \
+  # NCBI answers 503 when too many connections are open: use 6 and keep retrying instead of dropping them
+  aria2c -x6 -s6 -c --file-allocation=none --summary-interval=60 \
+         --max-tries=0 --retry-wait=20 --lowest-speed-limit=50K \
          -d "$(dirname "$out")" -o "$(basename "$out")" "$url"
   touch "$out.done"
 }
