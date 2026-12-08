@@ -35,6 +35,33 @@ def test_pvs1_missense_not_applied(ctx):
     assert c.pvs1(make_variant(), ctx) is None
 
 
+def test_pvs1_recessive_gene_via_clingen_despite_high_loeuf(ctx):
+    # CFTR-like: LoF tolerant in carriers (high LOEUF), but ClinGen curates it as AR loss of function
+    ctx.loeuf["RECESSIVE"] = 1.15
+    ctx.clingen_hi["RECESSIVE"] = "30"
+    e = c.pvs1(make_variant(gene="RECESSIVE", consequence=["stop_gained"]), ctx)
+    assert e.strength == "VeryStrong" and "recessive" in e.reason
+
+
+def test_pvs1_haploinsufficient_gene_via_clingen(ctx):
+    ctx.clingen_hi["HI3"] = "3"
+    assert c.pvs1(make_variant(gene="HI3", consequence=["frameshift_variant"]), ctx).code == "PVS1"
+
+
+def test_pvs1_clingen_dosage_unlikely_is_not_evidence(ctx):
+    ctx.clingen_hi["TOLERANT"] = "40"
+    assert c.pvs1(make_variant(gene="TOLERANT", consequence=["stop_gained"]), ctx) is None
+
+
+def test_pvs1_via_clinvar_truncating_variants_leaves_the_variant_itself_out(ctx):
+    v = make_variant(gene="TOLERANT", consequence=["stop_gained"])
+    others = {"chr1-1-A-T", "chr1-2-A-T"}
+    ctx.clinvar_lof["TOLERANT"] = others | {v.key}      # 3 records, but one is the variant itself
+    assert c.pvs1(v, ctx) is None
+    ctx.clinvar_lof["TOLERANT"] = others | {"chr1-3-A-T"}
+    assert "3 pathogenic truncating" in c.pvs1(v, ctx).reason
+
+
 # ---------------- PS1 / PM5
 def test_ps1_same_amino_acid_change_different_nucleotide(ctx):
     e = c.ps1_pm5(make_variant(hgvsp="p.Arg100Trp"), ctx)

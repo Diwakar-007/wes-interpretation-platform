@@ -26,6 +26,8 @@ class Context:
 
     loeuf: dict[str, float] = field(default_factory=dict)
     clinvar_protein: ClinVarProteinIndex = field(default_factory=dict)
+    clinvar_lof: dict[str, set[str]] = field(default_factory=dict)    # gene -> P/LP truncating variant keys
+    clingen_hi: dict[str, str] = field(default_factory=dict)          # gene -> ClinGen haploinsufficiency score
     gene_modes: dict[str, set[str]] = field(default_factory=dict)   # e.g. {"CFTR": {"AR"}}
     thresholds: Thresholds = DEFAULT_THRESHOLDS
 
@@ -38,6 +40,22 @@ class Context:
         if modes and modes <= {"AD", "XLD"}:
             return t.bs1_af_dominant, "dominant"
         return t.bs1_af, "mixed/unknown inheritance" if modes else "inheritance unknown"
+
+    def lof_mechanism(self, gene: str, exclude_key: str = "") -> str | None:
+        """Why loss of function is considered a disease mechanism for `gene`, or None.
+        `exclude_key` leaves the variant being classified out of the ClinVar count."""
+        hi = self.clingen_hi.get(gene)
+        if hi == "3":
+            return "ClinGen haploinsufficiency: sufficient evidence"
+        if hi == "30":
+            return "ClinGen: autosomal recessive, loss of function"
+        n = len(self.clinvar_lof.get(gene, set()) - {exclude_key})
+        if n >= self.thresholds.lof_clinvar_min:
+            return f"{n} pathogenic truncating variants in ClinVar"
+        loeuf = self.loeuf.get(gene)
+        if loeuf is not None and loeuf < self.thresholds.loeuf_max:
+            return f"LoF-intolerant, LOEUF {loeuf:.2f}"
+        return None
 
 
 def _has(variant: Variant, consequences: set[str]) -> bool:
@@ -62,23 +80,22 @@ def pvs1(v: Variant, ctx: Context) -> Evidence | None:
     """Null variant in a gene where loss of function causes disease.
 
     Simplified ClinGen PVS1 decision tree (Abou Tayoun 2018):
-      - LoF mechanism: approximated by gnomAD LOEUF < 0.6
+      - LoF mechanism: ClinGen dosage curation, ClinVar truncating variants or LOEUF (Context.lof_mechanism)
       - stop/frameshift in the LAST exon escapes nonsense-mediated decay -> Moderate
       - start_lost -> Moderate
     """
     is_lof = _has(v, LOF_CONSEQUENCES)
     if not (is_lof or "start_lost" in v.consequence):
         return None
-    loeuf = ctx.loeuf.get(v.gene)
-    if loeuf is None or loeuf >= ctx.thresholds.loeuf_max:
+    note = ctx.lof_mechanism(v.gene, exclude_key=v.key)
+    if note is None:
         return None
-    note = f"LOEUF {loeuf:.2f}"
     if not is_lof:
-        return Evidence("PVS1", "Moderate", f"start_lost in LoF-intolerant gene ({note})")
+        return Evidence("PVS1", "Moderate", f"start_lost; LoF is a disease mechanism ({note})")
     if _has(v, {"stop_gained", "frameshift_variant"}) and _is_last_exon(v):
         return Evidence("PVS1", "Moderate", f"truncating variant in last exon, likely escapes NMD ({note})")
-    return Evidence("PVS1", "VeryStrong", f"{'/'.join(sorted(set(v.consequence) & LOF_CONSEQUENCES))} "
-                                          f"in LoF-intolerant gene ({note})")
+    return Evidence("PVS1", "VeryStrong", f"{'/'.join(sorted(set(v.consequence) & LOF_CONSEQUENCES))}; "
+                                          f"LoF is a disease mechanism ({note})")
 
 
 def ps1_pm5(v: Variant, ctx: Context) -> Evidence | None:

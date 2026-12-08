@@ -14,8 +14,8 @@ from collections import Counter
 
 from . import __version__
 from .acmg import Context, classify_variant
-from .clinvar_index import build_index
-from .resources import load_clinvar_protein_index, load_loeuf
+from .clinvar_index import build_index, build_lof_index
+from .resources import load_clingen_dosage, load_clinvar_lof_index, load_clinvar_protein_index, load_loeuf
 from .vcf_reader import read_vep_vcf
 
 TSV_COLUMNS = ["chrom", "pos", "ref", "alt", "genotype", "gene", "transcript", "consequence", "hgvsc", "hgvsp",
@@ -66,15 +66,39 @@ def _resolve_terms(raw: str, ontology) -> list[str]:
     return terms
 
 
+def _find_sibling(explicit: str | None, anchor: str | None, *candidates: str) -> str | None:
+    """Use the explicit path, else look for a known file name next to (or beside the folder of) `anchor`.
+    Lets the pipeline and web app pick up the PVS1 resources without new arguments."""
+    from pathlib import Path
+    if explicit:
+        return explicit
+    if not anchor:
+        return None
+    folder = Path(anchor).resolve().parent      # resolve: Nextflow stages inputs as symlinks
+    for rel in candidates:
+        p = folder / rel
+        if p.exists():
+            return str(p)
+    return None
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
     ontology = annotations = None
     if args.hpo_dir:
         ontology, annotations = _load_hpo(args.hpo_dir)
+    lof_index = _find_sibling(args.clinvar_lof_index, args.clinvar_index, "clinvar_lof_index.tsv.gz")
+    dosage = _find_sibling(args.clingen_dosage, args.clinvar_index,
+                           "../clingen/ClinGen_gene_curation_list_GRCh38.tsv")
     ctx = Context(
         loeuf=load_loeuf(args.loeuf) if args.loeuf else {},
         clinvar_protein=load_clinvar_protein_index(args.clinvar_index) if args.clinvar_index else {},
+        clinvar_lof=load_clinvar_lof_index(lof_index) if lof_index else {},
+        clingen_hi=load_clingen_dosage(dosage) if dosage else {},
         gene_modes=annotations.gene_modes if annotations else {},
     )
+    if not (lof_index and dosage):
+        print("  note: ClinVar LoF index or ClinGen dosage list not found; PVS1 falls back to LOEUF only",
+              file=sys.stderr)
     results = [classify_variant(v, ctx) for v in read_vep_vcf(args.vcf, pass_only=not args.all_filters)]
 
     candidates = []
@@ -164,8 +188,12 @@ def cmd_hpo_search(args: argparse.Namespace) -> int:
 
 
 def cmd_build_index(args: argparse.Namespace) -> int:
+    from pathlib import Path
     n = build_index(args.variant_summary, args.out, min_stars=args.min_stars)
     print(f"Wrote {n} pathogenic missense records -> {args.out}", file=sys.stderr)
+    lof_out = args.lof_out or str(Path(args.out).parent / "clinvar_lof_index.tsv.gz")
+    n = build_lof_index(args.variant_summary, lof_out, min_stars=args.min_stars)
+    print(f"Wrote {n} pathogenic truncating records -> {lof_out}", file=sys.stderr)
     return 0
 
 
@@ -180,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--json", help="optional JSON output (used by the web app)")
     c.add_argument("--loeuf", help="gnomAD constraint TSV (enables PVS1)")
     c.add_argument("--clinvar-index", help="ClinVar protein index (enables PS1/PM5)")
+    c.add_argument("--clinvar-lof-index", help="ClinVar truncating-variant index for PVS1 "
+                                               "(default: clinvar_lof_index.tsv.gz next to --clinvar-index)")
+    c.add_argument("--clingen-dosage", help="ClinGen_gene_curation_list_GRCh38.tsv for PVS1 "
+                                            "(default: ../clingen/ relative to --clinvar-index)")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")
@@ -206,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build-clinvar-index", help="build the PS1/PM5 index from ClinVar variant_summary")
     b.add_argument("--variant-summary", required=True)
     b.add_argument("--out", required=True)
+    b.add_argument("--lof-out", help="truncating-variant index (default: clinvar_lof_index.tsv.gz beside --out)")
     b.add_argument("--min-stars", type=int, default=1)
     b.set_defaults(func=cmd_build_index)
 

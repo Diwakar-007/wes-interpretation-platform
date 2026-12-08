@@ -33,10 +33,13 @@ class Thresholds:
     revel_bp4_moderate: float = 0.183
     revel_bp4_strong: float = 0.016
 
-    # --- PVS1: gene must be loss-of-function intolerant ---
-    # LOEUF < 0.6 is gnomAD's recommended cut-off for LoF-intolerant genes; used here as a
-    # proxy for "loss of function is a known disease mechanism".
+    # --- PVS1: loss of function must be a known disease mechanism for the gene ---
+    # Any of: ClinGen haploinsufficiency score 3 (dominant) or 30 (recessive);
+    # at least `lof_clinvar_min` OTHER pathogenic truncating variants in ClinVar (>= 1 star);
+    # gnomAD LOEUF < 0.6 (LoF-intolerant). LOEUF alone misses recessive and adult-onset genes
+    # (CFTR, PAH, BRCA1/2), whose carriers are not depleted in the population.
     loeuf_max: float = 0.6
+    lof_clinvar_min: int = 3
 
 
 DEFAULT_THRESHOLDS = Thresholds()

@@ -56,6 +56,36 @@ class ClinVarProteinRecord:
         return f"{self.chrom}-{self.pos}-{self.ref}-{self.alt}"
 
 
+def load_clinvar_lof_index(path: str | Path) -> dict[str, set[str]]:
+    """Gene -> genomic keys ('chr-pos-ref-alt') of its P/LP truncating variants in ClinVar."""
+    index: dict[str, set[str]] = defaultdict(set)
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", newline="") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            index[row["gene"]].add(f"{row['chrom']}-{row['pos']}-{row['ref']}-{row['alt']}")
+    return dict(index)
+
+
+def load_clingen_dosage(path: str | Path) -> dict[str, str]:
+    """Gene -> ClinGen haploinsufficiency score from ClinGen_gene_curation_list_GRCh38.tsv.
+
+    Scores: 3 sufficient evidence, 2 emerging, 1 little, 0 none, 30 autosomal recessive, 40 dosage unlikely."""
+    scores: dict[str, str] = {}
+    header: list[str] | None = None
+    with open(path, newline="") as fh:
+        for line in fh:
+            if line.startswith("#Gene Symbol"):
+                header = line.lstrip("#").rstrip("\n").split("\t")
+                continue
+            if line.startswith("#") or header is None:
+                continue
+            row = dict(zip(header, line.rstrip("\n").split("\t")))
+            score = row.get("Haploinsufficiency Score", "").strip()
+            if score and score.lower() != "not yet evaluated":
+                scores[row["Gene Symbol"]] = score
+    return scores
+
+
 # gene -> amino-acid position -> records at that residue
 ClinVarProteinIndex = dict[str, dict[int, list[ClinVarProteinRecord]]]
 

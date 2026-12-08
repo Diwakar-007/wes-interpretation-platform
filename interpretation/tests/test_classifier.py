@@ -2,7 +2,7 @@ from conftest import make_variant
 
 from wesinterp.acmg import classify_variant
 from wesinterp.acmg.classifier import clinvar_concordance, points_to_class
-from wesinterp.clinvar_index import parse_missense, review_stars
+from wesinterp.clinvar_index import parse_missense, review_stars, truncating_kind
 from wesinterp.models import Evidence
 
 
@@ -62,3 +62,14 @@ def test_parse_missense():
     assert parse_missense("p.Arg100Ter") is None     # nonsense, not missense
     assert parse_missense("p.Phe508del") is None
     assert parse_missense("p.Val276=") is None
+
+
+def test_truncating_kind_from_clinvar_names():
+    assert truncating_kind('c.1687C>T', 'p.Gln563Ter') == 'nonsense'
+    assert truncating_kind('c.68_69del', 'p.Glu23fs') == 'frameshift'
+    assert truncating_kind('c.4185+1G>A', None) == 'splice'
+    assert truncating_kind('c.4186-2A>G', None) == 'splice'
+    assert truncating_kind('c.4185+5G>A', None) is None        # not canonical
+    assert truncating_kind('c.4185+12G>A', None) is None
+    assert truncating_kind('c.181T>G', 'p.Cys61Gly') is None
+    assert truncating_kind('c.5563T>C', 'p.Ter1855Glnext') is None   # stop-loss
