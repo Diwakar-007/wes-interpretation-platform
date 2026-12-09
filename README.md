@@ -77,11 +77,25 @@ assays, segregation, case counts) isn't in the VCF.
 pairs), run through the full pipeline from FASTQ and compared with the **GIAB v4.2.1** truth set using **hap.py**. The evaluated region is the
 MANE Select coding exons ±10 bp within the GIAB high-confidence regions (34.4 Mb).
 
-*Results pending; the run is in progress.*
+| Region | Type | Recall | Precision | F1 |
+|---|---|---:|---:|---:|
+| All evaluated CDS (34.4 Mb) | SNV | 0.942 | 0.981 | 0.961 |
+| | Indel | 0.863 | 0.874 | 0.868 |
+| CDS with ≥ 20x coverage (91.7% of bases) | SNV | **0.982** | **0.985** | **0.984** |
+| | Indel | **0.961** | **0.897** | **0.928** |
+
+Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
+
+- **Missed variants are mostly a coverage problem.** 1,252 SNVs are missed outright across all coverage; with the
+  ≥ 20x restriction only 338 remain. The 2015 capture kit, downsampling and scoring all MANE coding exons
+  (not only the kit's targets) leave 8% of the evaluated bases under 20x.
+- **Most false positives are calls at sites with no true variant, not genotype errors** (268 of 301 SNVs at ≥ 20x). Their Ti/Tv ratio is low
+  (query 2.44 vs truth 3.15), as expected for artifacts. The pipeline uses GATK hard filters because VQSR needs
+  more samples than a single exome. That is the next thing to improve.
 
 ### Tests
 
-The CI runs on every push: 44 tests for the ACMG engine, HPO ranking and report, 10 web API tests, and `nextflow lint`.
+The CI runs on every push: 44 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
