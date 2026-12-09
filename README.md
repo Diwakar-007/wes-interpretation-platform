@@ -14,6 +14,20 @@ ranks first out of 104,762 variants), and a cystic fibrosis demo. Live upload ru
 
 > Research and portfolio project. **Not for clinical use.**
 
+![Results for HG002 with a spiked SCN1A variant: SCN1A ranks first for the given phenotype](docs/img/results-spiked-scn1a.png)
+
+<details>
+<summary>More screenshots</summary>
+
+| | |
+|---|---|
+| ![Showcase home](docs/img/showcase-home.png) | ![ACMG evidence panel for SCN1A p.Arg1245Ter](docs/img/evidence-panel-scn1a.png) |
+| Showcase home | ACMG evidence panel (each variant has a shareable link) |
+| ![CFTR variant where ACMG and ClinVar disagree](docs/img/clinvar-disagreement-cftr.png) | ![Phone layout](docs/img/phone-results.png) |
+| A call where the engine and ClinVar disagree is flagged | Phone layout |
+
+</details>
+
 ## What it does
 
 ```
@@ -106,7 +120,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 49 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 51 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

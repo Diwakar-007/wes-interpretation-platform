@@ -126,6 +126,9 @@ tbody tr.click { cursor: pointer; } tbody tr.click:hover { background: #f8fbfc; 
 .indication { margin: -6px 0 18px; color: var(--ink-2); font-size: 13.5px; max-width: 980px; }
 .indication b { color: var(--ink); font-weight: 600; margin-right: 6px; }
 .summary-notes { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.disease-list { margin: 4px 0 2px; padding-left: 16px; font-size: 12.5px; color: var(--ink-2); }
+.disease-list li + li { margin-top: 1px; }
+details > summary { cursor: pointer; }
 .summary-notes li + li { margin-top: 3px; }
 .chip-note { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;
   white-space: nowrap; vertical-align: 1px; }

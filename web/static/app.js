@@ -56,12 +56,13 @@ async function api(path, opts = {}) {
 /* ------------------------------------------------------------------ router */
 function route() {
   clearInterval(pollTimer);
-  closeDrawer();
+  closeDrawer(false);
   const hash = location.hash || "#/";
   document.querySelectorAll("[data-nav]").forEach(a => a.classList.toggle("active",
     (a.dataset.nav === "new" && hash === "#/") || (a.dataset.nav === "jobs" && hash.startsWith("#/jobs"))));
-  const m = hash.match(/^#\/job\/([0-9a-f]{12})$/);
-  if (m) return renderJob(m[1]);
+  // #/job/<id> or #/job/<id>/v/<chrom-pos-ref-alt|gene> (deep link to one variant's evidence panel)
+  const m = hash.match(/^#\/job\/([0-9a-f]{12})(?:\/v\/(.+))?$/);
+  if (m) return renderJob(m[1], m[2] ? decodeURIComponent(m[2]) : null);
   if (hash.startsWith("#/jobs")) return renderJobs();
   return renderNew();
 }
@@ -309,7 +310,7 @@ async function renderJobs() {
 }
 
 /* ------------------------------------------------------------------ job page */
-async function renderJob(id) {
+async function renderJob(id, variantRef = null) {
   view.innerHTML = `<div class="card"><span class="spinner"></span> Loading…</div>`;
   let job;
   try { job = await api(`api/jobs/${id}`); }
@@ -363,6 +364,11 @@ async function renderJob(id) {
   try { data = await api(`api/jobs/${id}/results`); }
   catch (e) { view.innerHTML = header(job) + `<div class="alert error">${esc(e.message)}</div>`; return; }
   renderResults(job, data, header(job));
+  if (variantRef) {
+    const v = data.variants.find(x => `${vkey(x)}|${x.gene}` === variantRef)
+           || data.variants.find(x => vkey(x) === variantRef.split("|")[0]);
+    if (v) openVariant(v, data);
+  }
 }
 
 /* ------------------------------------------------------------------ results */
@@ -534,9 +540,23 @@ function renderVariantTable(el, data) {
 }
 
 /* ------------------------------------------------------------------ variant drawer */
+/* ClinVar CLNDN after VEP: VEP turns every ',' and '|' into '&'. In ClinVar a comma inside a condition name is
+   always followed by '_' (its space), so '&_' is a comma within a name and a bare '&' separates conditions. */
+function diseaseList(raw, shown = 4) {
+  const skip = /^(not provided|not specified|see cases)$/i;
+  const names = [...new Set(String(raw || "").replaceAll("&_", ",_").split(/[&|]/).map(s => s.replaceAll("_", " ").trim())
+    .filter(s => s && !skip.test(s)))];
+  if (!names.length) return "";
+  const more = names.length - shown;
+  return `<ul class="disease-list">${names.slice(0, shown).map(n => `<li>${esc(n)}</li>`).join("")}</ul>`
+    + (more > 0 ? `<details class="muted" style="font-size:12px"><summary>+${more} more condition${more > 1 ? "s" : ""}</summary>
+         <ul class="disease-list">${names.slice(shown).map(n => `<li>${esc(n)}</li>`).join("")}</ul></details>` : "");
+}
+
 function openVariant(v, data) {
   if (!v) return;
   const cand = (data.candidates || []).find(c => c.gene === v.gene);
+  const link = data._job ? `#/job/${data._job.id}/v/${encodeURIComponent(`${vkey(v)}|${v.gene}`)}` : "#";
   $("#drawer-body").innerHTML = `
     <h2 id="drawer-title" style="margin-right:30px"><span class="gene">${esc(v.gene)}</span> ${esc(v.hgvsp || v.hgvsc)}</h2>
     <div>${badge(v.classification)} <span class="muted">${v.points >= 0 ? "+" : ""}${v.points} points</span></div>
@@ -552,9 +572,9 @@ function openVariant(v, data) {
       <dt>gnomAD popmax AF</dt><dd>${fmtAF(v.popmax_af)}</dd>
       <dt>REVEL / AlphaMissense</dt><dd>${v.revel ?? "-"} / ${esc((v.am_class || "-").replaceAll("_", " "))}</dd>
       <dt>ClinVar</dt><dd>${esc((v.clinvar_sig || "not reported").replaceAll("_", " "))} ${v.clinvar_review ? `<span class="muted">(${esc(v.clinvar_review.replaceAll("_", " ").replaceAll("&", ""))})</span>` : ""}
-        ${v.clinvar_disease ? `<div class="muted">${esc(v.clinvar_disease)}</div>` : ""}</dd>
+        ${diseaseList(v.clinvar_disease)}</dd>
       ${cand ? `<dt>Gene inheritance</dt><dd>${esc((cand.inheritance || []).join("/") || "unknown")} · ${esc(cand.inheritance_fit)}</dd>
-               <dt>Phenotype match</dt><dd>${Math.round(cand.phenotype_score * 100)}%</dd>` : ""}
+               <dt>Phenotype match</dt><dd>${(data.patient_terms || []).length ? `${Math.round(cand.phenotype_score * 100)}%` : `<span class="muted">n/a (no phenotype given)</span>`}</dd>` : ""}
     </dl>
     <h2>ACMG evidence</h2>
     <table><thead><tr><th>Criterion</th><th>Evidence</th><th style="text-align:right">Pts</th></tr></thead><tbody>
@@ -565,11 +585,19 @@ function openVariant(v, data) {
     <p class="hint">Points: Pathogenic ≥10 · Likely pathogenic 6–9 · VUS 0–5 · Likely benign −1 to −6 · Benign ≤−7 (Tavtigian 2020). BA1 is stand-alone benign.</p>
     <p style="font-size:13px"><a href="https://gnomad.broadinstitute.org/variant/${encodeURIComponent(`${v.chrom.replace("chr", "")}-${v.pos}-${v.ref}-${v.alt}`)}?dataset=gnomad_r4" target="_blank" rel="noopener">gnomAD</a> ·
        <a href="https://www.ncbi.nlm.nih.gov/clinvar/?term=${encodeURIComponent(v.rsid ? v.rsid.split("&")[0] : v.gene)}" target="_blank" rel="noopener">ClinVar</a> ·
-       <a href="https://www.omim.org/search?search=${encodeURIComponent(v.gene)}" target="_blank" rel="noopener">OMIM</a></p>`;
+       <a href="https://www.omim.org/search?search=${encodeURIComponent(v.gene)}" target="_blank" rel="noopener">OMIM</a> ·
+       <a href="${esc(link)}" title="Link to this variant's evidence">Link to this variant</a></p>`;
   $("#drawer").hidden = false;
+  if (data._job) history.replaceState(null, "", link);
   $(".drawer-close").focus();
 }
-function closeDrawer() { $("#drawer").hidden = true; }
+function closeDrawer(updateHash = true) {
+  $("#drawer").hidden = true;
+  if (updateHash) {
+    const m = location.hash.match(/^#\/job\/([0-9a-f]{12})\/v\//);
+    if (m) history.replaceState(null, "", `#/job/${m[1]}`);
+  }
+}
 document.addEventListener("click", e => { if (e.target.closest("[data-close]")) closeDrawer(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
