@@ -7,7 +7,8 @@ Prerequisites (once):
     3. bash deploy/build_bundle.sh
 
 Usage:
-    python deploy/publish.py bundle     # upload ~8 GB bundle (resumable: just re-run if interrupted)
+    python deploy/publish.py static     # free static showcase (pre-computed examples), no data bundle needed
+    python deploy/publish.py bundle    # upload ~8 GB bundle (resumable: just re-run if interrupted)
     python deploy/publish.py space      # create/update the Space, set its token secret and variables
     python deploy/publish.py status     # Space build/runtime state
 
@@ -26,11 +27,25 @@ from huggingface_hub import HfApi, get_token
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = Path(os.environ.get("BUNDLE_DIR", Path.home() / "ngs-data" / "deploy" / "bundle"))
+STATIC_README = """---
+title: ExomeLens
+emoji: 🧬
+colorFrom: blue
+colorTo: green
+sdk: static
+pinned: false
+short_description: Exome interpretation showcase - ACMG + HPO ranking
+---
+
+Static showcase of ExomeLens, a whole-exome interpretation platform (GATK, VEP, ACMG/AMP, HPO ranking, PDF reports).
+Pre-computed results on the GIAB HG002 exome. Source and validation:
+https://github.com/Diwakar-007/wes-interpretation-platform
+"""
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["bundle", "space", "status"])
+    ap.add_argument("action", choices=["static", "bundle", "space", "status"])
     ap.add_argument("--dataset", help="dataset repo id (default <user>/exomelens-data)")
     ap.add_argument("--space", help="space repo id (default <user>/exomelens)")
     args = ap.parse_args()
@@ -40,7 +55,19 @@ def main() -> None:
     dataset = args.dataset or f"{user}/exomelens-data"
     space = args.space or f"{user}/exomelens"
 
-    if args.action == "bundle":
+    if args.action == "static":
+        # Free static Space: the showcase exported by deploy/static/export_site.py
+        site = BUNDLE.parent / "site"
+        if not (site / "api" / "config.json").exists():
+            raise SystemExit(f"No exported site in {site}. Run: python deploy/static/export_site.py")
+        (site / "README.md").write_text(STATIC_README)
+        api.create_repo(space, repo_type="space", space_sdk="static", exist_ok=True)
+        api.upload_folder(repo_id=space, repo_type="space", folder_path=site,
+                          commit_message="Update ExomeLens showcase", delete_patterns=["api/**"])
+        print(f"Space: https://huggingface.co/spaces/{space}")
+        print(f"Site:  https://{space.replace('/', '-').lower()}.static.hf.space")
+
+    elif args.action == "bundle":
         if not (BUNDLE / "MANIFEST.txt").exists():
             raise SystemExit(f"No finished bundle in {BUNDLE}. Run: bash deploy/build_bundle.sh")
         api.create_repo(dataset, repo_type="dataset", private=True, exist_ok=True)

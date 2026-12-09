@@ -8,6 +8,10 @@ report**, all through a web interface.
 
 The platform is built to run on a 16 GB laptop and validated against public truth sets (see [Validation](#validation)).
 
+**Live showcase: https://gainknowledge-exomelens.static.hf.space.** These are pre-computed results on real data:
+the GIAB HG002 exome, the same exome with a spiked pathogenic SCN1A variant and a Dravet-like phenotype (SCN1A
+ranks first out of 104,762 variants), and a cystic fibrosis demo. Live upload runs locally; see [deploy/](deploy/README.md).
+
 > Research and portfolio project. **Not for clinical use.**
 
 ## What it does
@@ -54,19 +58,26 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,141** | 3,688 | 16 |
-| **VUS** (4,083) | 240 | 3,626 | 217 |
-| **B/LB** (5,744) | 9 | 2,989 | **2,746** |
+| **P/LP** (12,845) | **9,132** | 3,697 | 16 |
+| **VUS** (4,083) | 236 | 3,630 | 217 |
+| **B/LB** (5,744) | 7 | 2,991 | **2,746** |
 
-- **Precision for P/LP: 97.3%.** When the engine calls a variant pathogenic, an expert panel agrees.
-- **Sensitivity for P/LP: 71.2%** overall, **93.9%** for truncating variants, 26.1% for missense.
-- **Serious errors are rare:** 16 pathogenic variants were called benign and 9 benign variants were called pathogenic, out of 18,589.
+- **Precision for P/LP: 97.4%.** When the engine calls a variant pathogenic, an expert panel agrees.
+- **Sensitivity for P/LP: 71.1%** overall, **93.8%** for truncating variants, 26.1% for missense.
+- **Serious errors are rare:** 16 pathogenic variants were called benign and 7 benign variants were called pathogenic, out of 18,589.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
 Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
 their carriers aren't depleted in gnomAD, and LOEUF measures population intolerance rather than disease mechanism.
 Replacing it with ClinGen dosage curations and ClinVar truncating-variant evidence raised sensitivity to **71.2%**
-and precision from 89.1% to **97.3%**.
+and precision from 89.1% to 97.3%.
+
+**What a real exome changed.** ClinVar truth sets are mostly clean SNVs. Running the real HG002 exome showed false
+PVS1 calls on indels in repeats next to splice sites. VEP computes the consequence at the left-aligned position,
+where the deletion touches the +1/+2 splice site, but the equivalent 3′-shifted change (the HGVS) leaves the site
+intact. Requiring the HGVS change to reach ±1/2 cut HG002's Likely pathogenic calls from 10 to 6, and precision
+went from 97.3% to **97.4%**. Two other rules were tried and rejected because validation showed they discarded
+expert-panel pathogenic variants: excluding 5′UTR-intron splice sites, and excluding exonic-HGVS splice calls.
 
 Missense variants stay hard, as expected for any annotation-only tool: their strongest evidence (functional
 assays, segregation, case counts) isn't in the VCF.
@@ -95,7 +106,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 44 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 49 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

@@ -1,6 +1,24 @@
 # Hosted demo (Hugging Face Spaces)
 
-The public demo runs the **VCF → VEP → ACMG → HPO ranking → PDF** path on a free Hugging Face
+## Live now: static showcase (free)
+
+https://gainknowledge-exomelens.static.hf.space serves the same frontend from plain files: pre-computed example jobs
+laid out like the API (`api/jobs/<id>/results.json`, ...). `app.js` switches to file paths when `index.html` sets
+`window.EXOMELENS_STATIC`.
+
+```bash
+python deploy/static/make_examples.py      # demo, HG002, HG002 + spiked SCN1A (reuses the GIAB pipeline output)
+bash deploy/static/serve_local.sh --keep   # export + preview at http://localhost:8020
+python deploy/publish.py static            # upload to the free static Space
+bash deploy/static/check_live.sh
+```
+
+## Optional: live VCF upload (Docker Space, needs Hugging Face PRO)
+
+Docker Spaces need a PRO subscription (about $9 a month). Everything below is built and tested; the annotation bundle is
+already uploaded as a private dataset. Turn it on only when needed: `python deploy/publish.py space`.
+
+The live version runs the **VCF → VEP → ACMG → HPO ranking → PDF** path on a free Hugging Face
 Space (Docker, 2 vCPU, 16 GB RAM, 50 GB temporary disk). FASTQ analysis is local-only: alignment
 needs a 5 GB BWA index and hours of CPU.
 

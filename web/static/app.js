@@ -30,8 +30,21 @@ const zygosity = gt => {
 };
 const vkey = v => `${v.chrom}-${v.pos}-${v.ref}-${v.alt}`;
 
+/* Static showcase (no server): index.html sets window.EXOMELENS_STATIC and pre-computed JSON files are laid out
+   under api/ exactly like the API paths (api/jobs/<id>/job.json, results.json, report.pdf, ...). */
+const STATIC = !!window.EXOMELENS_STATIC;
+const DEMO_ID = "cf0000000001";
+function staticPath(path) {
+  const p = path.split("?")[0];
+  if (p === "api/config" || p === "api/jobs") return `${p}.json`;
+  if (p === "api/demo") return `api/jobs/${DEMO_ID}/job.json`;
+  if (/^api\/jobs\/[0-9a-f]{12}$/.test(p)) return `${p}/job.json`;
+  if (/^api\/jobs\/[0-9a-f]{12}\/results$/.test(p)) return `${p}.json`;
+  return p;
+}
+
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
+  const r = await fetch(STATIC ? staticPath(path) : path, STATIC ? {} : opts);
   if (!r.ok) {
     let msg = `${r.status} ${r.statusText}`;
     try { msg = (await r.json()).detail || msg; } catch (_) { /* not JSON */ }
@@ -55,7 +68,50 @@ function route() {
 window.addEventListener("hashchange", route);
 
 /* ------------------------------------------------------------------ new analysis */
+function renderShowcase() {
+  const ex = CONFIG.examples || [];
+  view.innerHTML = `
+  <div class="page-head"><div>
+    <h1>Exome interpretation, end to end</h1>
+    <div class="muted">ExomeLens turns sequencing data and a patient's phenotype into ACMG/AMP-classified, phenotype-ranked
+      variants and a PDF report. These are real results from the pipeline, pre-computed so they open instantly.</div>
+  </div></div>
+  <div class="grid-2">
+    <div class="stack">
+      ${ex.map(e => `<a class="card showcase" href="#/job/${e.id}">
+        <div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(e.kicker)}</div>
+        <h2 style="margin:4px 0 6px">${esc(e.title)}</h2>
+        <div class="muted">${esc(e.text)}</div>
+        <div style="margin-top:10px;font-weight:600">Open results →</div></a>`).join("")}
+    </div>
+    <div class="stack">
+      <div class="card">
+        <h2>Validation</h2>
+        <ul class="steps" style="padding-left:18px">${(CONFIG.validation || []).map(v => `<li>${esc(v)}</li>`).join("")}</ul>
+        <a href="https://github.com/Diwakar-007/wes-interpretation-platform#validation" target="_blank" rel="noopener">Methods and full results →</a>
+      </div>
+      <div class="card">
+        <h2>Run it on your own data</h2>
+        <p class="muted" style="margin-top:0">The full platform (FASTQ or VCF upload, live analysis) runs on a 16 GB laptop.
+          This showcase is a static copy of its results.</p>
+        <a class="btn btn-primary" href="https://github.com/Diwakar-007/wes-interpretation-platform#quick-start" target="_blank" rel="noopener">Install from GitHub</a>
+      </div>
+      <div class="card">
+        <h2>What happens</h2>
+        <ol class="steps">
+          <li><b>FASTQ:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK, GRCh38)</li>
+          <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense</li>
+          <li><b>ACMG/AMP:</b> PVS1, PS1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 with the Bayesian points system</li>
+          <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
+          <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
+        </ol>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderNew() {
+  if (STATIC) return renderShowcase();
   const state = { mode: "vcf", terms: [] };
   view.innerHTML = `
   <div class="page-head"><div>
@@ -179,7 +235,7 @@ function renderNew() {
     if (q.length < 2) return closeBox();
     timer = setTimeout(async () => {
       const my = ++seq;
-      try { const r = await api(`/api/hpo/search?q=${encodeURIComponent(q)}`); if (my === seq) { results = r; active = r.length ? 0 : -1; renderBox(); } }
+      try { const r = await api(`api/hpo/search?q=${encodeURIComponent(q)}`); if (my === seq) { results = r; active = r.length ? 0 : -1; renderBox(); } }
       catch (e) { box.innerHTML = `<div class="muted">Search failed: ${esc(e.message)}</div>`; box.hidden = false; }
     }, 220);
   });
@@ -206,7 +262,7 @@ function renderNew() {
     names.forEach(n => { const f = form.querySelector(`input[name=${n}]`)?.files[0]; if (f) fd.append(n, f); });
     btn.disabled = true;
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/jobs");
+    xhr.open("POST", "api/jobs");
     xhr.upload.onprogress = ev => { if (ev.lengthComputable) status.textContent = `Uploading… ${Math.round(100 * ev.loaded / ev.total)}%`; };
     xhr.onload = () => {
       btn.disabled = false; status.textContent = "";
@@ -220,7 +276,7 @@ function renderNew() {
 
   $("#demo").addEventListener("click", async ev => {
     ev.target.disabled = true;
-    try { const j = await api("/api/demo", { method: "POST" }); rememberJob(j.id); location.hash = `#/job/${j.id}`; }
+    try { const j = await api("api/demo", { method: "POST" }); rememberJob(j.id); location.hash = `#/job/${j.id}`; }
     catch (e) { ev.target.disabled = false; alertError(e.message); }
   });
 }
@@ -231,11 +287,11 @@ function alertError(msg) {
 
 /* ------------------------------------------------------------------ analyses list */
 async function renderJobs() {
-  view.innerHTML = `<div class="page-head"><div><h1>Analyses</h1><div class="muted">Jobs run one at a time, in order.${CONFIG.public ? " Only analyses started from this browser are listed." : ""}</div></div>
-    <a class="btn btn-primary" href="#/">New analysis</a></div><div class="card" id="jobs"><span class="spinner"></span></div>`;
+  view.innerHTML = `<div class="page-head"><div><h1>Analyses</h1><div class="muted">${STATIC ? "Pre-computed example analyses." : "Jobs run one at a time, in order."}${CONFIG.public ? " Only analyses started from this browser are listed." : ""}</div></div>
+    ${STATIC ? "" : `<a class="btn btn-primary" href="#/">New analysis</a>`}</div><div class="card" id="jobs"><span class="spinner"></span></div>`;
   const draw = async () => {
     try {
-      const jobs = await api(CONFIG.public ? `/api/jobs?ids=${myJobs().join(",")}` : "/api/jobs");
+      const jobs = await api(CONFIG.public ? `api/jobs?ids=${myJobs().join(",")}` : "api/jobs");
       $("#jobs").innerHTML = !jobs.length ? `<div class="empty">No analyses yet. <a href="#/">Start one</a> or run the demo.</div>` : `
         <div class="table-wrap"><table><thead><tr><th>Sample</th><th>Input</th><th>Status</th><th>Step</th><th>Phenotypes</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${jobs.map(j => `<tr class="click" data-id="${j.id}">
@@ -243,20 +299,20 @@ async function renderJobs() {
           <td><span class="status ${j.status}">${j.status}</span></td>
           <td class="muted">${esc(j.status === "failed" ? j.error : j.step)}</td>
           <td>${j.hpo_terms.length}</td><td class="muted">${fmtTime(j.created)}</td>
-          <td>${j.has_report ? `<a href="/api/jobs/${j.id}/report.pdf" target="_blank" onclick="event.stopPropagation()">PDF</a>` : ""}</td></tr>`).join("")}
+          <td>${j.has_report ? `<a href="api/jobs/${j.id}/report.pdf" target="_blank" onclick="event.stopPropagation()">PDF</a>` : ""}</td></tr>`).join("")}
         </tbody></table></div>`;
       $("#jobs").querySelectorAll("tr[data-id]").forEach(tr => tr.addEventListener("click", () => location.hash = `#/job/${tr.dataset.id}`));
     } catch (e) { $("#jobs").innerHTML = `<div class="alert error">${esc(e.message)}</div>`; }
   };
   await draw();
-  pollTimer = setInterval(draw, 5000);
+  if (!STATIC) pollTimer = setInterval(draw, 5000);
 }
 
 /* ------------------------------------------------------------------ job page */
 async function renderJob(id) {
   view.innerHTML = `<div class="card"><span class="spinner"></span> Loading…</div>`;
   let job;
-  try { job = await api(`/api/jobs/${id}`); }
+  try { job = await api(`api/jobs/${id}`); }
   catch (e) { view.innerHTML = `<div class="alert error">${esc(e.message)}</div>`; return; }
 
   const header = j => `
@@ -268,9 +324,9 @@ async function renderJob(id) {
           <span>Submitted ${fmtTime(j.created)}</span>${j.indication ? `<span>Indication: ${esc(j.indication)}</span>` : ""}</div>
       </div>
       <div class="row" style="flex:0 0 auto">
-        ${j.has_report ? `<a class="btn btn-primary" href="/api/jobs/${j.id}/report.pdf" target="_blank">Download PDF report</a>
-          <a class="btn btn-ghost" href="/api/jobs/${j.id}/report.html" target="_blank">HTML</a>
-          <a class="btn btn-ghost" href="/api/jobs/${j.id}/variants.tsv" download>TSV</a>` : ""}
+        ${j.has_report ? `<a class="btn btn-primary" href="api/jobs/${j.id}/report.pdf" target="_blank">Download PDF report</a>
+          <a class="btn btn-ghost" href="api/jobs/${j.id}/report.html" target="_blank">HTML</a>
+          <a class="btn btn-ghost" href="api/jobs/${j.id}/variants.tsv" download>TSV</a>` : ""}
       </div>
     </div>`;
 
@@ -292,7 +348,7 @@ async function renderJob(id) {
     if (job.status === "failed") return;
     pollTimer = setInterval(async () => {
       try {
-        const j = await api(`/api/jobs/${id}`);
+        const j = await api(`api/jobs/${id}`);
         const det = $("details"); const open = det && det.open;
         if (j.status === "done") { clearInterval(pollTimer); renderJob(id); return; }
         drawProgress(j); if (open) $("details").open = true;
@@ -303,7 +359,7 @@ async function renderJob(id) {
   }
 
   let data;
-  try { data = await api(`/api/jobs/${id}/results`); }
+  try { data = await api(`api/jobs/${id}/results`); }
   catch (e) { view.innerHTML = header(job) + `<div class="alert error">${esc(e.message)}</div>`; return; }
   renderResults(job, data, header(job));
 }
@@ -321,6 +377,12 @@ function summarize(data) {
     }
   }
   const uniq = a => [...new Set(a)];
+  if (!(data.patient_terms || []).length) {
+    const plp = uniq(data.variants.filter(v => ["Pathogenic", "Likely pathogenic"].includes(v.classification)).map(v => v.gene));
+    return { cls: plp.length ? "vus" : "negative", genes: plp,
+             head: plp.length ? `No phenotype provided: ${plp.length} gene(s) with P/LP variants listed for review, not interpreted against a clinical picture`
+                              : "No phenotype provided and no P/LP variants" };
+  }
   if (reportable.length) return { cls: "positive", head: "Positive: pathogenic / likely pathogenic variant(s) in phenotype-relevant gene(s)", genes: uniq(reportable) };
   if (vusInterest.length) return { cls: "vus", head: "Uncertain: variant(s) of uncertain significance in strongly phenotype-matched gene(s)", genes: uniq(vusInterest) };
   return { cls: "negative", head: "Negative: no reportable variants identified", genes: [] };
@@ -342,7 +404,7 @@ function renderResults(job, data, headerHtml) {
       <button role="tab" data-tab="var" aria-selected="false">Variants (${data.variants.length})</button>
     </div>
     <div id="tab"></div>
-    <p class="hint">Showing coding, splice and candidate-gene variants (${data.variants.length} of ${data.total_records} annotated records). The full table is in the TSV download.</p>`;
+    <p class="hint">Showing ${data.benign_hidden ? "non-benign coding/splice and candidate-gene" : "coding, splice and candidate-gene"} variants (${data.variants.length.toLocaleString()} of ${data.total_records.toLocaleString()} annotated records). The full table is in the TSV download.</p>`;
 
   const tab = $("#tab");
   const show = which => {
@@ -468,6 +530,6 @@ document.addEventListener("click", e => { if (e.target.closest("[data-close]")) 
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
 (async () => {
-  try { CONFIG = await api("/api/config"); } catch (_) { /* older server: keep defaults */ }
+  try { CONFIG = await api("api/config"); } catch (_) { /* older server: keep defaults */ }
   route();
 })();

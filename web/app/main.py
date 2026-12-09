@@ -85,6 +85,22 @@ def _public(job: dict) -> dict:
     return out
 
 
+def shown_results(data: dict, all: bool = False) -> dict:
+    """Variants shown in the browser: candidates, P/LP and protein-coding variants with a relevant
+    consequence (a full exome has ~100k records, mostly intronic). `total_records` keeps the full count."""
+    total = len(data["variants"])
+    if not all:
+        in_candidates = {(k, c["gene"]) for c in data.get("candidates", []) for k in c["variants"]}
+        data["variants"] = [
+            v for v in data["variants"]
+            if (f"{v['chrom']}-{v['pos']}-{v['ref']}-{v['alt']}", v["gene"]) in in_candidates
+            or v["classification"] in ("Pathogenic", "Likely pathogenic")
+            or (v.get("biotype") == "protein_coding" and set(v["consequence"]) & SHOWN_CONSEQUENCES)
+        ]
+    data["total_records"] = total
+    return data
+
+
 def purge_old_jobs(store: JobStore, ttl_hours: float, keep: set[str] = frozenset()) -> int:
     """Delete finished jobs (database row and files) older than ttl_hours. Returns the number removed."""
     removed = 0
@@ -240,18 +256,7 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
         path = job_dir(job_id) / "output" / "result.acmg.json"
         if not path.exists():
             raise HTTPException(404, "Results not ready")
-        data = json.loads(path.read_text())
-        total = len(data["variants"])
-        if not all:
-            in_candidates = {(k, c["gene"]) for c in data.get("candidates", []) for k in c["variants"]}
-            data["variants"] = [
-                v for v in data["variants"]
-                if (f"{v['chrom']}-{v['pos']}-{v['ref']}-{v['alt']}", v["gene"]) in in_candidates
-                or v["classification"] in ("Pathogenic", "Likely pathogenic")
-                or (v.get("biotype") == "protein_coding" and set(v["consequence"]) & SHOWN_CONSEQUENCES)
-            ]
-        data["total_records"] = total
-        return data
+        return shown_results(json.loads(path.read_text()), all)
 
     def _output_file(job_id: str, name: str, media: str):
         get_job_or_404(job_id)
