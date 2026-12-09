@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..clinvar_index import parse_missense
-from ..config import DEFAULT_THRESHOLDS, Thresholds
+from ..config import BA1_EXCEPTIONS, DEFAULT_THRESHOLDS, Thresholds
 from ..models import Evidence, Variant
 from ..resources import ClinVarProteinIndex
 
@@ -30,6 +30,8 @@ class Context:
     clinvar_lof: dict[str, set[str]] = field(default_factory=dict)    # gene -> P/LP truncating variant keys
     clingen_hi: dict[str, str] = field(default_factory=dict)          # gene -> ClinGen haploinsufficiency score
     gene_modes: dict[str, set[str]] = field(default_factory=dict)   # e.g. {"CFTR": {"AR"}}
+    # gene -> residue -> keys of benign missense variants; None = not loaded, which disables PM1
+    clinvar_benign_missense: dict[str, dict[int, set[str]]] | None = None
     thresholds: Thresholds = DEFAULT_THRESHOLDS
 
     def bs1_threshold(self, gene: str) -> tuple[float, str]:
@@ -122,6 +124,22 @@ def _splice_null_artifact(v: Variant) -> str | None:
     return None
 
 
+def _utr_only_indel(v: Variant) -> bool:
+    """An insertion/deletion whose HGVS range lies entirely in a UTR (c.-N or c.*N, intron offsets allowed),
+    e.g. NPRL3 c.-67-2_-38del: it removes a UTR splice site together with UTR sequence, so no coding base
+    is changed and whether the transcript is lost cannot be predicted from annotation."""
+    if len(v.ref) == 1 and len(v.alt) == 1:
+        return False
+    pos = _cdna_positions(v.hgvsc)
+    return bool(pos) and all(base[0] in "-*" for base, _ in pos)
+
+
+def ba1_exception(v: Variant) -> bool:
+    """On the ClinGen BA1 exception list (common but not benign)."""
+    c = re.sub(r"(dup|del|ins)[ACGT]+$", r"\1", v.hgvsc.split(":")[-1])
+    return (v.gene, c) in BA1_EXCEPTIONS
+
+
 # ---------------------------------------------------------------- pathogenic
 
 def pvs1(v: Variant, ctx: Context) -> Evidence | None:
@@ -132,6 +150,9 @@ def pvs1(v: Variant, ctx: Context) -> Evidence | None:
       - stop/frameshift in the LAST exon escapes nonsense-mediated decay -> Moderate
       - start_lost -> Moderate (also when VEP adds frameshift to a deletion that removes the start codon)
       - splice-only calls whose 3'-shifted HGVS spares the canonical +/-1,2 dinucleotide -> not applied
+      - splice-only indels confined to a UTR (no coding base changed) -> Moderate. Single-nucleotide changes
+        at UTR splice sites keep full strength: ClinVar expert panels classify most of them pathogenic
+        (GJB2 c.-22-2A>C, GAA c.-32-2A>G, BRCA2 c.-40+1G>A).
     """
     is_lof = _has(v, LOF_CONSEQUENCES)
     if not (is_lof or "start_lost" in v.consequence):
@@ -148,6 +169,9 @@ def pvs1(v: Variant, ctx: Context) -> Evidence | None:
         return Evidence("PVS1", "Moderate", f"start_lost; LoF is a disease mechanism ({note})")
     if _has(v, {"stop_gained", "frameshift_variant"}) and _is_last_exon(v):
         return Evidence("PVS1", "Moderate", f"truncating variant in last exon, likely escapes NMD ({note})")
+    if not _has(v, {"stop_gained", "frameshift_variant"}) and _utr_only_indel(v):
+        return Evidence("PVS1", "Moderate", f"indel at a UTR splice site, no coding change; effect on the "
+                                            f"transcript uncertain ({note})")
     return Evidence("PVS1", "VeryStrong", f"{'/'.join(sorted(set(v.consequence) & LOF_CONSEQUENCES))}; "
                                           f"LoF is a disease mechanism ({note})")
 
@@ -175,6 +199,27 @@ def ps1_pm5(v: Variant, ctx: Context) -> Evidence | None:
         return Evidence("PM5", "Moderate", f"different change at same residue, {r.protein_change}, "
                                            f"is {r.significance} in ClinVar (VCV{r.variation_id}, {r.stars}*)")
     return None
+
+
+def pm1(v: Variant, ctx: Context) -> Evidence | None:
+    """Mutational hotspot: pathogenic missense variants cluster at nearby residues and none are benign.
+    Derived from ClinVar (Thresholds.pm1_*). The variant's own residue is not counted (that is PS1/PM5)."""
+    if ctx.clinvar_benign_missense is None or not _is_missense(v):
+        return None
+    aa = parse_missense(v.hgvsp)
+    if not aa:
+        return None
+    pos, w = aa[1], ctx.thresholds.pm1_window
+    gene_p = ctx.clinvar_protein.get(v.gene, {})
+    residues = [q for q in range(pos - w, pos + w + 1)
+                if q != pos and any(r.genomic_key != v.key for r in gene_p.get(q, []))]
+    if len(residues) < ctx.thresholds.pm1_min_residues:
+        return None
+    gene_b = ctx.clinvar_benign_missense.get(v.gene, {})
+    if any(gene_b.get(q, set()) - {v.key} for q in range(pos - w, pos + w + 1)):
+        return None
+    return Evidence("PM1", "Moderate", f"hotspot: pathogenic missense in ClinVar at {len(residues)} other residues "
+                                       f"within +/-{w} aa ({', '.join(map(str, residues))}), no benign missense")
 
 
 def pm2(v: Variant, ctx: Context) -> Evidence | None:
@@ -214,7 +259,7 @@ def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
 
 def ba1(v: Variant, ctx: Context) -> Evidence | None:
     """Allele frequency > 5% in a continental population: stand-alone benign."""
-    if v.popmax_af is not None and v.popmax_af > ctx.thresholds.ba1_af:
+    if v.popmax_af is not None and v.popmax_af > ctx.thresholds.ba1_af and not ba1_exception(v):
         return Evidence("BA1", "StandAlone", f"gnomAD popmax AF {v.popmax_af:.3f} > {ctx.thresholds.ba1_af}")
     return None
 
@@ -222,6 +267,8 @@ def ba1(v: Variant, ctx: Context) -> Evidence | None:
 def bs1(v: Variant, ctx: Context) -> Evidence | None:
     """Allele frequency greater than expected for the disorder (inheritance-aware; not applied with BA1)."""
     cutoff, basis = ctx.bs1_threshold(v.gene)
+    if ba1_exception(v):
+        return None
     if v.popmax_af is not None and cutoff < v.popmax_af <= ctx.thresholds.ba1_af:
         return Evidence("BS1", "Strong", f"gnomAD popmax AF {v.popmax_af:.4f} > {cutoff} ({basis})")
     return None
@@ -235,5 +282,5 @@ def bp7(v: Variant, ctx: Context) -> Evidence | None:
 
 
 ALL_RULES: list[Callable[[Variant, Context], Evidence | None]] = [
-    pvs1, ps1_pm5, pm2, pm4, pp3_bp4, ba1, bs1, bp7,
+    pvs1, ps1_pm5, pm1, pm2, pm4, pp3_bp4, ba1, bs1, bp7,
 ]

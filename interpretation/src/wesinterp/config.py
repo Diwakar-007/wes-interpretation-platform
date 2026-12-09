@@ -41,6 +41,30 @@ class Thresholds:
     loeuf_max: float = 0.6
     lof_clinvar_min: int = 3
 
+    # --- PM1: mutational hotspot, derived from ClinVar ---
+    # At least `pm1_min_residues` OTHER residues within +/- `pm1_window` amino acids carry a pathogenic/likely
+    # pathogenic missense variant (>= 1 star), and no benign/likely benign missense variant lies in the window.
+    # Chosen on the ClinVar validation set (validation/acmg): +/-5 aa and >= 4 residues raised missense
+    # sensitivity from 26% to 37% with one extra benign variant called pathogenic.
+    pm1_window: int = 5
+    pm1_min_residues: int = 4
+
+
+# ClinGen SVI BA1 exception list (Ghosh et al. 2018, Hum Mutat 39:1525; list dated 2018-07-30).
+# These variants are common (> 5% in a population) but are not benign, so neither BA1 nor BS1 is applied.
+# Matched on gene + HGVS c. (transcript version ignored); the transcripts are the MANE Select ones.
+BA1_EXCEPTIONS = {
+    ("ACAD9", "c.-44_-41dup"),
+    ("GJB2", "c.109G>A"),       # p.Val37Ile
+    ("HFE", "c.187C>G"),        # p.His63Asp
+    ("HFE", "c.845G>A"),        # p.Cys282Tyr
+    ("MEFV", "c.1105C>T"),      # p.Pro369Ser
+    ("MEFV", "c.1223G>A"),      # p.Arg408Gln
+    ("PIBF1", "c.1214G>A"),     # p.Arg405Gln
+    ("ACADS", "c.511C>T"),      # p.Arg171Trp
+    ("BTD", "c.1330G>C"),       # p.Asp444His
+}
+
 
 DEFAULT_THRESHOLDS = Thresholds()
 

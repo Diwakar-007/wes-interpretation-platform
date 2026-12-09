@@ -162,3 +162,59 @@ def test_pm4_inframe_deletion(ctx):
 def test_bp7_synonymous_outside_splice_region(ctx):
     assert c.bp7(make_variant(consequence=["synonymous_variant"]), ctx).points == -1
     assert c.bp7(make_variant(consequence=["synonymous_variant", "splice_region_variant"]), ctx) is None
+
+
+# ---------------- PVS1 at UTR splice sites
+def test_pvs1_utr_only_splice_deletion_is_moderate(ctx):
+    # NPRL3 c.-67-2_-38del: removes a 5'UTR acceptor plus UTR sequence, no coding change
+    v = make_variant(ref="AGAGGAGGACGGAGCCGGAGGCGGAGGGGGCCT", alt="A", hgvsc="NM_1:c.-67-2_-38del",
+                     consequence=["splice_acceptor_variant", "5_prime_UTR_variant"])
+    assert c.pvs1(v, ctx).strength == "Moderate"
+
+
+def test_pvs1_utr_splice_snv_stays_very_strong(ctx):
+    # GJB2 c.-22-2A>C: expert-panel pathogenic
+    v = make_variant(hgvsc="NM_1:c.-22-2A>C", consequence=["splice_acceptor_variant"])
+    assert c.pvs1(v, ctx).strength == "VeryStrong"
+
+
+# ---------------- PM1 hotspot
+def _hotspot_ctx(ctx, residues, benign=None):
+    from wesinterp.resources import ClinVarProteinRecord
+    for i, q in enumerate(residues):
+        ctx.clinvar_protein.setdefault("GENE1", {}).setdefault(q, []).append(
+            ClinVarProteinRecord("GENE1", "Ala", q, "Val", "chr1", 5000 + i, "C", "T", "Pathogenic", 2, str(i)))
+    ctx.clinvar_benign_missense = {"GENE1": benign or {}}
+    return ctx
+
+
+def test_pm1_hotspot(ctx):
+    _hotspot_ctx(ctx, [96, 98, 101, 104])
+    e = c.pm1(make_variant(), ctx)                      # p.Arg100Trp
+    assert e.label == "PM1" and e.points == 2
+
+
+def test_pm1_not_applied_with_benign_missense_in_window(ctx):
+    _hotspot_ctx(ctx, [96, 98, 101, 104], benign={103: {"chr1-7000-G-A"}})
+    assert c.pm1(make_variant(), ctx) is None
+
+
+def test_pm1_needs_enough_other_residues(ctx):
+    _hotspot_ctx(ctx, [98, 101, 104])                   # own residue 100 does not count
+    assert c.pm1(make_variant(), ctx) is None
+
+
+def test_pm1_disabled_without_benign_index(ctx):
+    for q in (96, 98, 101, 104):
+        ctx.clinvar_protein.setdefault("GENE1", {}).setdefault(q, [])
+    assert c.pm1(make_variant(), ctx) is None
+
+
+# ---------------- BA1 exception list
+def test_ba1_exception_list_skips_ba1_and_bs1(ctx):
+    hfe = make_variant(gene="HFE", hgvsc="NM_000410.4:c.845G>A", popmax_af=0.07)
+    assert c.ba1(hfe, ctx) is None and c.bs1(hfe, ctx) is None
+    acad9 = make_variant(gene="ACAD9", hgvsc="NM_014049.5:c.-44_-41dupTAAG", popmax_af=0.12)
+    assert c.ba1(acad9, ctx) is None
+    other = make_variant(gene="HFE", hgvsc="NM_000410.4:c.100G>A", popmax_af=0.07)
+    assert c.ba1(other, ctx) is not None

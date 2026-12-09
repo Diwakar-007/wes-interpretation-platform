@@ -104,6 +104,45 @@ def build_lof_index(variant_summary: str | Path, output: str | Path, min_stars: 
     return n
 
 
+# ---------------------------------------------------------------- benign missense variants, for PM1
+
+BENIGN_RE = re.compile(r"^(Benign|Likely benign|Benign/Likely benign)(;|$)")
+BENIGN_OUTPUT_COLUMNS = ["gene", "aa_pos", "chrom", "pos", "ref", "alt", "stars", "variation_id"]
+
+
+def build_benign_missense_index(variant_summary: str | Path, output: str | Path, min_stars: int = 1) -> int:
+    """Benign / likely benign missense variants by residue. PM1 is not applied in a window that contains any."""
+    seen: set[tuple] = set()
+    n = 0
+    with gzip.open(variant_summary, "rt", newline="") as fin, gzip.open(output, "wt", newline="") as fout:
+        reader = csv.DictReader(fin, delimiter="\t")
+        cols = reader.fieldnames or []
+        sig_col = next(c for c in ("ClinicalSignificance", "GermlineClassification") if c in cols)
+        writer = csv.writer(fout, delimiter="\t")
+        writer.writerow(BENIGN_OUTPUT_COLUMNS)
+        for row in reader:
+            if row["Assembly"] != "GRCh38" or row["Type"] != "single nucleotide variant":
+                continue
+            if not BENIGN_RE.match(row[sig_col]):
+                continue
+            stars = review_stars(row["ReviewStatus"])
+            if stars < min_stars:
+                continue
+            name = NAME_RE.match(row["Name"])
+            aa = parse_missense(name["protein"]) if name else None
+            if not aa:
+                continue
+            chrom = row["Chromosome"]
+            chrom = "chrM" if chrom == "MT" else f"chr{chrom}"
+            key = (name["gene"], aa[1], chrom, row["PositionVCF"], row["ReferenceAlleleVCF"], row["AlternateAlleleVCF"])
+            if key in seen:
+                continue
+            seen.add(key)
+            writer.writerow([*key, stars, row["VariationID"]])
+            n += 1
+    return n
+
+
 def build_index(variant_summary: str | Path, output: str | Path, min_stars: int = 1) -> int:
     """Write the index as a gzipped TSV and return the number of records."""
     seen: set[tuple] = set()

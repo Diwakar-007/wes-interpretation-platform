@@ -73,3 +73,31 @@ def test_truncating_kind_from_clinvar_names():
     assert truncating_kind('c.4185+12G>A', None) is None
     assert truncating_kind('c.181T>G', 'p.Cys61Gly') is None
     assert truncating_kind('c.5563T>C', 'p.Ter1855Glnext') is None   # stop-loss
+
+
+def test_expert_panel_classification_is_reused_engine_call_kept(ctx):
+    # CFTR p.Phe508del: in-frame, common in carriers; the engine alone reaches only VUS
+    v = make_variant(gene="CFTR", consequence=["inframe_deletion"], hgvsp="p.Phe508del", popmax_af=0.005,
+                     clinvar_sig="Pathogenic", clinvar_review="practice_guideline")
+    r = classify_variant(v, ctx)
+    assert r.classification == "Pathogenic" and r.engine_classification == "Uncertain significance"
+    assert "practice guideline" in r.classification_basis
+    assert r.clinvar_concordance == "discordant"          # still flagged: the engine disagrees
+
+
+def test_expert_classification_not_reused_on_noncoding_overlap(ctx):
+    v = make_variant(gene="CFTR-AS1", biotype="lncRNA", consequence=["intron_variant"],
+                     clinvar_sig="Pathogenic", clinvar_review="practice_guideline")
+    assert classify_variant(v, ctx).classification_basis == "ACMG criteria"
+
+
+def test_single_submitter_clinvar_is_not_reused(ctx):
+    v = make_variant(clinvar_sig="Benign", clinvar_review="criteria_provided,_single_submitter")
+    r = classify_variant(v, ctx)
+    assert r.classification == r.engine_classification and r.classification_basis == "ACMG criteria"
+
+
+def test_conflicting_expert_entry_not_reused(ctx):
+    v = make_variant(clinvar_sig="Conflicting_classifications_of_pathogenicity",
+                     clinvar_review="reviewed_by_expert_panel")
+    assert classify_variant(v, ctx).classification_basis == "ACMG criteria"

@@ -176,7 +176,11 @@
     {{ f.candidate.matched_phenotypes | selectattr("ic", "gt", 0) | map(attribute="matched_name") | unique | join(", ") }}
   </div>
   {% endif %}
-  {% if v.clinvar_concordance == "discordant" %}
+  {% if v.classification_basis and v.classification_basis != "ACMG criteria" %}
+  <div class="small" style="margin-top:4pt"><b>Classification source:</b> {{ v.classification_basis }}, reused for this exact variant.
+    Automated ACMG criteria alone: {{ v.engine_classification }} ({{ "%+d" | format(v.points) }} points){% if v.engine_classification != v.classification %};
+    expert curations include functional, segregation and case-level evidence that a VCF cannot provide{% endif %}.</div>
+  {% elif v.clinvar_concordance == "discordant" %}
   <div class="warn"><b>Discordant with ClinVar:</b> ClinVar classifies this variant as <b>{{ v.clinvar_sig | replace("_", " ") }}</b> with a high review status.
     Automated criteria cannot use functional, segregation or case-level evidence. Manual review is required.</div>
   {% endif %}
@@ -262,9 +266,12 @@
   ClinVar, REVEL and AlphaMissense.</p>
   <p><b>Classification.</b> ACMG/AMP 2015 criteria with ClinGen SVI refinements, combined using the Bayesian points system
   (Tavtigian et al. 2020: Pathogenic ≥10, Likely pathogenic 6–9, VUS 0–5, Likely benign −1 to −6, Benign ≤−7).
-  Automated criteria: PVS1 (LOEUF &lt; {{ thresholds.loeuf_max }}), PS1/PM5 (ClinVar), PM2_Supporting (popmax AF &lt; {{ thresholds.pm2_af }}),
+  Automated criteria: PVS1 (ClinGen dosage, ClinVar truncating variants or LOEUF &lt; {{ thresholds.loeuf_max }}), PS1/PM5 (ClinVar),
+  PM1 (ClinVar hotspot: pathogenic missense at ≥{{ thresholds.pm1_min_residues }} other residues within ±{{ thresholds.pm1_window }} aa, none benign), PM2_Supporting (popmax AF &lt; {{ thresholds.pm2_af }}),
   PM4, PP3/BP4 (REVEL thresholds from Pejaver et al. 2022), BA1 (&gt; {{ thresholds.ba1_af * 100 }}%), BS1 (inheritance-aware:
-  {{ thresholds.bs1_af_dominant * 100 }}% dominant, {{ thresholds.bs1_af_recessive * 100 }}% recessive, {{ thresholds.bs1_af * 100 }}% otherwise), BP7.</p>
+  {{ thresholds.bs1_af_dominant * 100 }}% dominant, {{ thresholds.bs1_af_recessive * 100 }}% recessive, {{ thresholds.bs1_af * 100 }}% otherwise; ClinGen BA1 exception list honoured), BP7.
+  Where ClinVar holds an expert-panel or practice-guideline (3–4 star) classification of the exact variant, that classification is
+  reported and the automated call is shown alongside it.</p>
   <p><b>Phenotype prioritisation.</b> Genes were ranked by Resnik semantic similarity between the patient's HPO terms and
   HPO gene annotations, combined with variant class and fit to the gene's Mendelian inheritance mode and the observed zygosity.</p>
   <p class="muted">Resources:

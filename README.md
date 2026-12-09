@@ -51,16 +51,20 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 
 | Criterion | Rule |
 |---|---|
-| PVS1 | Null variant (nonsense, frameshift, canonical splice, start-lost) where **LoF is a known disease mechanism**: ClinGen haploinsufficiency 3 / autosomal recessive 30, ≥ 3 other pathogenic truncating ClinVar variants (leave-one-out), or gnomAD LOEUF < 0.6. Downgraded for last-exon truncations (NMD escape) and start-lost |
+| PVS1 | Null variant (nonsense, frameshift, canonical splice, start-lost) where **LoF is a known disease mechanism**: ClinGen haploinsufficiency 3 / autosomal recessive 30, ≥ 3 other pathogenic truncating ClinVar variants (leave-one-out), or gnomAD LOEUF < 0.6. Downgraded for last-exon truncations (NMD escape), start-lost, and indels confined to a UTR splice site |
 | PS1 / PM5 | Same amino-acid change / different change at the same residue as a ClinVar P/LP missense variant (excluding the variant itself) |
+| PM1 | Hotspot: ClinVar P/LP missense at ≥ 4 other residues within ±5 amino acids, and no benign missense in that window |
 | PM2_Supporting | Absent or popmax AF < 0.01% in gnomAD (ClinGen SVI 2020) |
 | PM4 | In-frame indel or stop-loss |
 | PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) |
-| BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%) |
+| BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
 | BP7 | Synonymous outside the splice region |
 
 Criteria that need case-level or literature data (PS2/PM6 de novo, PS3/BS3 functional, PS4, PP1 segregation) are left
-for the analyst. The report says so.
+for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
+of the exact variant, it is reported instead, with the automated call shown next to it. This is how CFTR p.Phe508del is
+reported as pathogenic: its decisive evidence is functional and case-level, so the rules alone reach only VUS. The
+validation below measures the automated rules only.
 
 ## Validation
 
@@ -72,13 +76,13 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,132** | 3,697 | 16 |
-| **VUS** (4,083) | 236 | 3,630 | 217 |
-| **B/LB** (5,744) | 7 | 2,991 | **2,746** |
+| **P/LP** (12,845) | **9,527** | 3,304 | 14 |
+| **VUS** (4,083) | 347 | 3,521 | 215 |
+| **B/LB** (5,744) | 8 | 2,991 | **2,745** |
 
-- **Precision for P/LP: 97.4%.** When the engine calls a variant pathogenic, an expert panel agrees.
-- **Sensitivity for P/LP: 71.1%** overall, **93.8%** for truncating variants, 26.1% for missense.
-- **Serious errors are rare:** 16 pathogenic variants were called benign and 7 benign variants were called pathogenic, out of 18,589.
+- **Precision for P/LP: 96.4%** (98.7% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel agrees.
+- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.3% for missense.
+- **Serious errors are rare:** 14 pathogenic variants were called benign and 8 benign variants were called pathogenic, out of 18,589.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
 Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
@@ -93,8 +97,17 @@ intact. Requiring the HGVS change to reach ±1/2 cut HG002's Likely pathogenic c
 went from 97.3% to **97.4%**. Two other rules were tried and rejected because validation showed they discarded
 expert-panel pathogenic variants: excluding 5′UTR-intron splice sites, and excluding exonic-HGVS splice calls.
 
-Missense variants stay hard, as expected for any annotation-only tool: their strongest evidence (functional
-assays, segregation, case counts) isn't in the VCF.
+The same exome also called a 32 bp homozygous deletion in an NPRL3 5′UTR splice site Likely pathogenic (ClinVar:
+benign). It changes no coding base, so PVS1 now drops to Moderate for indels confined to a UTR. Single-base
+changes at UTR splice sites keep full strength, because expert panels classify most of them pathogenic (GJB2
+c.-22-2A>C, GAA c.-32-2A>G). No validation variant changed, and HG002 is down to 5 Likely pathogenic calls.
+
+**Missense.** A ClinVar-derived hotspot rule (PM1) raised missense sensitivity from 26.1% to **37.3%**
+(2★ sample: 21.7% to 28.1%). It cost one more benign→pathogenic error, and 111 more expert-panel VUS were called
+P/LP, so precision went from 97.4% to 96.4%. Looser versions that let a few benign variants into the window gained
+another 1–2 points of sensitivity but added two more benign→pathogenic errors, so they were rejected. Missense
+variants stay hard for any annotation-only tool: their strongest evidence (functional assays, segregation, case
+counts) isn't in the VCF.
 
 ### Variant calling vs GIAB HG002
 
@@ -120,7 +133,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 51 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 62 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

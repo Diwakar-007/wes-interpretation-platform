@@ -14,13 +14,15 @@ from collections import Counter
 
 from . import __version__
 from .acmg import Context, classify_variant
-from .clinvar_index import build_index, build_lof_index
-from .resources import load_clingen_dosage, load_clinvar_lof_index, load_clinvar_protein_index, load_loeuf
+from .clinvar_index import build_benign_missense_index, build_index, build_lof_index
+from .resources import (load_clingen_dosage, load_clinvar_benign_missense, load_clinvar_lof_index,
+                        load_clinvar_protein_index, load_loeuf)
 from .vcf_reader import read_vep_vcf
 
 TSV_COLUMNS = ["chrom", "pos", "ref", "alt", "genotype", "gene", "transcript", "consequence", "hgvsc", "hgvsp",
                "rsid", "popmax_af", "revel", "am_class", "clinvar_sig", "clinvar_review", "clinvar_disease",
-               "criteria", "points", "classification", "clinvar_concordance", "evidence_detail"]
+               "criteria", "points", "classification", "clinvar_concordance", "evidence_detail",
+               "engine_classification", "classification_basis"]
 
 
 def _fmt(x) -> str:
@@ -89,7 +91,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
     lof_index = _find_sibling(args.clinvar_lof_index, args.clinvar_index, "clinvar_lof_index.tsv.gz")
     dosage = _find_sibling(args.clingen_dosage, args.clinvar_index,
                            "../clingen/ClinGen_gene_curation_list_GRCh38.tsv")
+    benign_index = _find_sibling(args.clinvar_benign_index, args.clinvar_index, "clinvar_missense_benign.tsv.gz")
     ctx = Context(
+        clinvar_benign_missense=load_clinvar_benign_missense(benign_index) if benign_index else None,
         loeuf=load_loeuf(args.loeuf) if args.loeuf else {},
         clinvar_protein=load_clinvar_protein_index(args.clinvar_index) if args.clinvar_index else {},
         clinvar_lof=load_clinvar_lof_index(lof_index) if lof_index else {},
@@ -99,7 +103,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
     if not (lof_index and dosage):
         print("  note: ClinVar LoF index or ClinGen dosage list not found; PVS1 falls back to LOEUF only",
               file=sys.stderr)
-    results = [classify_variant(v, ctx) for v in read_vep_vcf(args.vcf, pass_only=not args.all_filters)]
+    if not benign_index:
+        print("  note: ClinVar benign missense index not found; PM1 (hotspot) is not applied", file=sys.stderr)
+    results =[classify_variant(v, ctx) for v in read_vep_vcf(args.vcf, pass_only=not args.all_filters)]
 
     candidates = []
     patient_terms: list[str] = []
@@ -129,7 +135,8 @@ def cmd_classify(args: argparse.Namespace) -> int:
                 v.chrom, v.pos, v.ref, v.alt, v.genotype, v.gene, v.transcript, "&".join(v.consequence),
                 v.hgvsc, v.hgvsp, v.rsid, v.popmax_af, v.revel, v.am_class, v.clinvar_sig, v.clinvar_review,
                 v.clinvar_disease, r.criteria, r.points, r.classification, r.clinvar_concordance,
-                " | ".join(f"{e.label}: {e.reason}" for e in r.evidence))])
+                " | ".join(f"{e.label}: {e.reason}" for e in r.evidence),
+                r.engine_classification, r.classification_basis)])
 
     if args.json:
         with open(args.json, "w") as fh:
@@ -141,6 +148,8 @@ def cmd_classify(args: argparse.Namespace) -> int:
                     "evidence": [{"code": e.label, "points": e.points, "reason": e.reason} for e in r.evidence],
                     "points": r.points, "classification": r.classification,
                     "clinvar_concordance": r.clinvar_concordance,
+                    "engine_classification": r.engine_classification,
+                    "classification_basis": r.classification_basis,
                 } for r in results],
                 "candidates": [{
                     "gene": c.gene, "score": c.score, "phenotype_score": round(c.phenotype_score, 4),
@@ -194,6 +203,9 @@ def cmd_build_index(args: argparse.Namespace) -> int:
     lof_out = args.lof_out or str(Path(args.out).parent / "clinvar_lof_index.tsv.gz")
     n = build_lof_index(args.variant_summary, lof_out, min_stars=args.min_stars)
     print(f"Wrote {n} pathogenic truncating records -> {lof_out}", file=sys.stderr)
+    benign_out = args.benign_out or str(Path(args.out).parent / "clinvar_missense_benign.tsv.gz")
+    n = build_benign_missense_index(args.variant_summary, benign_out, min_stars=args.min_stars)
+    print(f"Wrote {n} benign missense records -> {benign_out}", file=sys.stderr)
     return 0
 
 
@@ -212,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
                                                "(default: clinvar_lof_index.tsv.gz next to --clinvar-index)")
     c.add_argument("--clingen-dosage", help="ClinGen_gene_curation_list_GRCh38.tsv for PVS1 "
                                             "(default: ../clingen/ relative to --clinvar-index)")
+    c.add_argument("--clinvar-benign-index", help="ClinVar benign missense index for PM1 "
+                                                  "(default: clinvar_missense_benign.tsv.gz next to --clinvar-index)")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")
@@ -240,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--variant-summary", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--lof-out", help="truncating-variant index (default: clinvar_lof_index.tsv.gz beside --out)")
+    b.add_argument("--benign-out", help="benign missense index for PM1 "
+                                        "(default: clinvar_missense_benign.tsv.gz beside --out)")
     b.add_argument("--min-stars", type=int, default=1)
     b.set_defaults(func=cmd_build_index)
 

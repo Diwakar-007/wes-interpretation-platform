@@ -107,7 +107,8 @@ def main() -> None:
                 missing[t["cohort"]] += 1
                 continue
             p = pick(rows, t["gene"])
-            records.append({**t, "pred": tier(p["classification"]), "pred_label": p["classification"],
+            label = p.get("engine_classification") or p["classification"]   # the automated call, not reused ClinVar
+            records.append({**t, "pred": tier(label), "pred_label": label,
                             "points": int(p["points"] or 0), "criteria": p["criteria"],
                             "group": consequence_group(p["consequence"]), "consequence": p["consequence"],
                             "hgvsp": p["hgvsp"], "hgvsc": p["hgvsc"], "evidence": p["evidence_detail"],

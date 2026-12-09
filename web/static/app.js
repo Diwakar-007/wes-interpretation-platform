@@ -102,7 +102,7 @@ function renderShowcase() {
         <ol class="steps">
           <li><b>FASTQ:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK, GRCh38)</li>
           <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense</li>
-          <li><b>ACMG/AMP:</b> PVS1, PS1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 with the Bayesian points system</li>
+          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
         </ol>
@@ -169,7 +169,7 @@ function renderNew() {
         <ol class="steps">
           <li><b>FASTQ only:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK best practices, GRCh38)</li>
           <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense</li>
-          <li><b>ACMG/AMP:</b> PVS1, PS1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 combined with the Bayesian points system</li>
+          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 combined with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
         </ol>
@@ -375,6 +375,8 @@ async function renderJob(id, variantRef = null) {
 /* Same tiers as the PDF report (wesinterp/report/builder.py: select_findings). */
 const MIN_PHENOTYPE = 0.6;
 const PLP = ["Pathogenic", "Likely pathogenic"];
+const SHORT_CLASS = { "Pathogenic": "P", "Likely pathogenic": "LP", "Uncertain significance": "VUS", "Likely benign": "LB", "Benign": "B" };
+const shortClass = c => SHORT_CLASS[c] || c;
 const PAR_X = [[10001, 2781479], [155701383, 156030895]];      // GRCh38 pseudoautosomal regions
 
 /* A heterozygous call on chrX outside the PARs is impossible in a male: usually mis-mapped reads (e.g. from a Y homolog). */
@@ -383,11 +385,18 @@ function xHetInMale(v, job) {
   if (PAR_X.some(([a, b]) => v.pos >= a && v.pos <= b)) return false;
   return zygosity(v.genotype) === "Heterozygous";
 }
-const clinvarDisagrees = v => v.clinvar_concordance === "discordant";
+/* Classification reused from a ClinVar expert panel / practice guideline (3-4 stars) instead of the points. */
+const expertReused = v => !!v.classification_basis && v.classification_basis !== "ACMG criteria";
+const engineDiffers = v => expertReused(v) && v.engine_classification && v.engine_classification !== v.classification;
+const clinvarDisagrees = v => v.clinvar_concordance === "discordant" && !expertReused(v);
 const variantName = v => `${v.gene} ${v.hgvsp || v.hgvsc || vkey(v)}`;
 
 function variantNotes(v, job) {
   let html = "";
+  if (expertReused(v)) {
+    const auto = engineDiffers(v) ? `; automated ACMG alone: ${v.engine_classification}` : "";
+    html += `<span class="chip-note expert" title="Classification taken from ${esc(v.classification_basis)}${esc(auto)}">${engineDiffers(v) ? `Expert call · rules: ${esc(shortClass(v.engine_classification))}` : "Expert-confirmed"}</span>`;
+  }
   if (clinvarDisagrees(v)) {
     const sig = v.clinvar_sig || "";
     const tone = /conflicting/i.test(sig) ? "other" : /pathogenic/i.test(sig) ? "" : /benign/i.test(sig) ? "benign" : "other";
@@ -400,13 +409,14 @@ function variantNotes(v, job) {
 function summarize(data, job) {
   const byKey = new Map(data.variants.map(v => [`${vkey(v)}|${v.gene}`, v]));
   const hasTerms = (data.patient_terms || []).length > 0;
-  const reportable = [], unrelated = [], vusInterest = [], disagree = [];
+  const reportable = [], unrelated = [], vusInterest = [], disagree = [], expertNotes = [];
   for (const c of data.candidates || []) {
     for (const k of c.variants) {
       const v = byKey.get(`${k}|${c.gene}`); if (!v) continue;
       const carrier = c.inheritance_fit.includes("carrier");
       const matches = !hasTerms || c.phenotype_score >= MIN_PHENOTYPE;
       if (PLP.includes(v.classification) && !carrier) (matches ? reportable : unrelated).push(c.gene);
+      if (PLP.includes(v.classification) && !carrier && matches && engineDiffers(v) && !expertNotes.includes(v)) expertNotes.push(v);
       else if (v.classification === "Uncertain significance" && matches && (c.fit_weight ?? 0) >= 0.8) vusInterest.push(c.gene);
       if (clinvarDisagrees(v) && /pathogenic/i.test(v.clinvar_sig) && !/conflicting/i.test(v.clinvar_sig)
           && !PLP.includes(v.classification) && matches) disagree.push(v);
@@ -416,6 +426,8 @@ function summarize(data, job) {
   const notes = [];
   if (hasTerms && unrelated.length)
     notes.push(`Also found: pathogenic/likely pathogenic variant(s) in ${uniq(unrelated).map(g => `<i>${esc(g)}</i>`).join(", ")}, genes that match this phenotype poorly (&lt; ${MIN_PHENOTYPE * 100}%). Unlikely to explain the referral.`);
+  for (const v of expertNotes)
+    notes.push(`<b>${esc(variantName(v))}</b> is classified ${esc(v.classification.toLowerCase())} by a ${esc(v.classification_basis.replace(/^ClinVar /, "ClinVar "))}. The automated rules alone give ${esc(v.engine_classification.toLowerCase())}: the decisive evidence (functional studies, affected families) is not in a VCF.`);
   for (const v of disagree)
     notes.push(`ClinVar classifies <b>${esc(variantName(v))}</b> as <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. The automated rules call it ${esc(v.classification.toLowerCase())}: the decisive evidence for it (functional studies, affected families) is not in a VCF.`);
   const flagged = data.variants.filter(v => PLP.includes(v.classification) && xHetInMale(v, job));
@@ -559,9 +571,10 @@ function openVariant(v, data) {
   const link = data._job ? `#/job/${data._job.id}/v/${encodeURIComponent(`${vkey(v)}|${v.gene}`)}` : "#";
   $("#drawer-body").innerHTML = `
     <h2 id="drawer-title" style="margin-right:30px"><span class="gene">${esc(v.gene)}</span> ${esc(v.hgvsp || v.hgvsc)}</h2>
-    <div>${badge(v.classification)} <span class="muted">${v.points >= 0 ? "+" : ""}${v.points} points</span></div>
+    <div>${badge(v.classification)} <span class="muted">${expertReused(v) ? `from ${esc(v.classification_basis)} · automated rules: ${esc(v.engine_classification || v.classification)}, ` : ""}${v.points >= 0 ? "+" : ""}${v.points} points</span></div>
+    ${engineDiffers(v) ? `<div class="alert" style="margin-top:12px;font-size:13px;background:#eef2ff;border-color:#c7d2fe"><b>Expert classification reused.</b> ClinVar holds a ${esc(v.classification_basis.replace(/^ClinVar /, ""))} classification for this exact variant, so it is reported instead of the automated call (${esc(v.engine_classification)}). Expert curations include functional, segregation and case data that a VCF cannot provide. The automated evidence is shown below.</div>` : ""}
     ${xHetInMale(v, data._job) ? `<div class="alert vus" style="margin-top:12px;font-size:13px"><b>QC warning.</b> Heterozygous call on chrX in a male, outside the pseudoautosomal regions. A male has one X, so this usually means reads from a similar sequence elsewhere (for example a Y-chromosome homolog) mis-mapped here. Confirm with an orthogonal method before reporting.</div>` : ""}
-    ${v.clinvar_concordance === "discordant" ? `<div class="alert vus" style="margin-top:12px;font-size:13px"><b>Discordant with ClinVar.</b> ClinVar (≥2★) says <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. Automated criteria cannot use functional, segregation or case data, so this needs expert review.</div>` : ""}
+    ${clinvarDisagrees(v) ? `<div class="alert vus" style="margin-top:12px;font-size:13px"><b>Discordant with ClinVar.</b> ClinVar (≥2★) says <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. Automated criteria cannot use functional, segregation or case data, so this needs expert review.</div>` : ""}
     <dl class="kv">
       <dt>Position (GRCh38)</dt><dd class="mono">${esc(v.chrom)}:${v.pos} ${esc(v.ref)}&gt;${esc(v.alt)}</dd>
       <dt>Transcript</dt><dd class="mono">${esc(v.transcript)}</dd>

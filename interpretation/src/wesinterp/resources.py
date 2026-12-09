@@ -66,6 +66,16 @@ def load_clinvar_lof_index(path: str | Path) -> dict[str, set[str]]:
     return dict(index)
 
 
+def load_clinvar_benign_missense(path: str | Path) -> dict[str, dict[int, set[str]]]:
+    """Gene -> amino-acid position -> genomic keys of benign/likely benign missense variants in ClinVar."""
+    index: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", newline="") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            index[row["gene"]][int(row["aa_pos"])].add(f"{row['chrom']}-{row['pos']}-{row['ref']}-{row['alt']}")
+    return index
+
+
 def load_clingen_dosage(path: str | Path) -> dict[str, str]:
     """Gene -> ClinGen haploinsufficiency score from ClinGen_gene_curation_list_GRCh38.tsv.
 
