@@ -62,6 +62,40 @@ def test_pvs1_via_clinvar_truncating_variants_leaves_the_variant_itself_out(ctx)
     assert "3 pathogenic truncating" in c.pvs1(v, ctx).reason
 
 
+def test_pvs1_canonical_splice_indel_still_applies(ctx):
+    for hgvsc in ("ENST1:c.1018+1G>A", "c.1018+2_1018+5del", "c.100-2A>G", "c.99_100+3del"):
+        v = make_variant(consequence=["splice_donor_variant"], hgvsc=hgvsc)
+        assert c.pvs1(v, ctx).strength == "VeryStrong", hgvsc
+
+
+def test_pvs1_not_applied_when_shifted_indel_spares_canonical_site(ctx):
+    # Real HG002 calls: VEP flags splice_donor at the left-aligned position; the 3'-shifted HGVS
+    # shows the deletion starts at +4 / +6, so the GT dinucleotide is intact.
+    for hgvsc in ("ENST1:c.1018+4_1018+7del", "c.1097+6_1097+11del", "c.200-12_200-3del"):
+        v = make_variant(consequence=["splice_donor_variant", "intron_variant"], hgvsc=hgvsc)
+        assert c.pvs1(v, ctx) is None, hgvsc
+
+
+def test_pvs1_still_applies_to_utr_intron_canonical_splice(ctx):
+    # GJB2 c.-22-2A>C-like: expert-panel pathogenic, so 5'UTR intron splice sites keep PVS1
+    v = make_variant(consequence=["splice_acceptor_variant"], hgvsc="c.-22-2A>C")
+    assert c.pvs1(v, ctx).strength == "VeryStrong"
+
+
+def test_pvs1_exonic_shifted_deletion_over_start_codon_is_start_loss(ctx):
+    # Real HG002 call (H6PD): VEP says splice_acceptor at the left-aligned position, HGVS c.-7_1del is exonic
+    v = make_variant(consequence=["splice_acceptor_variant", "5_prime_UTR_variant", "intron_variant"], hgvsc="c.-7_1del")
+    assert c.pvs1(v, ctx).strength == "Moderate"
+    # exonic frameshift next to a splice site (MLH1 c.210_213del-like): still a null variant
+    v = make_variant(consequence=["splice_acceptor_variant", "coding_sequence_variant"], hgvsc="c.210_213del")
+    assert c.pvs1(v, ctx).strength == "VeryStrong"
+
+
+def test_pvs1_start_codon_deletion_with_frameshift_is_moderate(ctx):
+    v = make_variant(consequence=["frameshift_variant", "start_lost"], hgvsc="c.-7_1del")
+    assert c.pvs1(v, ctx).strength == "Moderate"
+
+
 # ---------------- PS1 / PM5
 def test_ps1_same_amino_acid_change_different_nucleotide(ctx):
     e = c.ps1_pm5(make_variant(hgvsp="p.Arg100Trp"), ctx)

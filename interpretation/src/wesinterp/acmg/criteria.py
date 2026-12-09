@@ -8,6 +8,7 @@ left for the analyst.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -74,6 +75,53 @@ def _is_last_exon(variant: Variant) -> bool:
         return False
 
 
+_HGVS_POS = re.compile(r"c\.([-*]?\d+)([+-]\d+)?(?:_([-*]?\d+)([+-]\d+)?)?")
+
+
+def _cdna_positions(hgvsc: str) -> list[tuple[str, int]] | None:
+    """(base, intron offset) for the start and end of an HGVS c. description; None if unparsable.
+    'ENST...:c.1097+6_1097+11del' -> [('1097', 6), ('1097', 11)]"""
+    m = _HGVS_POS.match(hgvsc.split(":")[-1])
+    if not m:
+        return None
+    pos = [(m.group(1), int(m.group(2) or 0))]
+    if m.group(3):
+        pos.append((m.group(3), int(m.group(4) or 0)))
+    return pos
+
+
+def _removes_start_codon(v: Variant) -> bool:
+    """True if the exonic HGVS range overlaps c.1-c.3 (e.g. c.-7_1del), whatever VEP's consequence says."""
+    pos = _cdna_positions(v.hgvsc)
+    if not pos or any(off != 0 or base.startswith("*") for base, off in pos):
+        return False
+    start, end = int(pos[0][0]), int(pos[-1][0])
+    return start <= 3 and end >= 1
+
+
+def _splice_null_artifact(v: Variant) -> str | None:
+    """Why a splice_donor/acceptor call is not a canonical +/-1,2 change (ClinGen PVS1), or None.
+
+    VEP computes consequences at the left-aligned VCF position, but HGVS is 3'-shifted. An indel in a
+    repeat next to the splice site can 'touch' +1/+2 in VCF form while its equivalent 3'-shifted form
+    (the same resulting sequence) leaves the canonical dinucleotide intact.
+    Splice sites of 5'UTR introns are deliberately NOT excluded: ClinVar validation showed expert-panel
+    pathogenic examples (GJB2 c.-22-2A>C, BRCA2 c.-40+1G>A, TP53 c.-29+1G>T)."""
+    pos = _cdna_positions(v.hgvsc)
+    if not pos:
+        return None
+    offsets = [off for _, off in pos]
+    # An entirely exonic HGVS is still usually null: VEP omits 'frameshift' when the left-aligned indel touches
+    # the splice site (MLH1 c.210_213del, MSH2 c.1760del) and whole-exon deletions remove coding sequence.
+    # Only a start-codon deletion is re-routed (to start loss, see pvs1).
+    if all(o == 0 for o in offsets) and _removes_start_codon(v):
+        return "the 3'-shifted (HGVS) change lies in the exon and removes the start codon"
+    same_side = len({base for base, _ in pos}) == 1 and (all(o > 0 for o in offsets) or all(o < 0 for o in offsets))
+    if same_side and min(abs(o) for o in offsets) >= 3:
+        return "canonical +/-1,2 splice dinucleotide is intact in the 3'-shifted (HGVS) description"
+    return None
+
+
 # ---------------------------------------------------------------- pathogenic
 
 def pvs1(v: Variant, ctx: Context) -> Evidence | None:
@@ -82,15 +130,21 @@ def pvs1(v: Variant, ctx: Context) -> Evidence | None:
     Simplified ClinGen PVS1 decision tree (Abou Tayoun 2018):
       - LoF mechanism: ClinGen dosage curation, ClinVar truncating variants or LOEUF (Context.lof_mechanism)
       - stop/frameshift in the LAST exon escapes nonsense-mediated decay -> Moderate
-      - start_lost -> Moderate
+      - start_lost -> Moderate (also when VEP adds frameshift to a deletion that removes the start codon)
+      - splice-only calls whose 3'-shifted HGVS spares the canonical +/-1,2 dinucleotide -> not applied
     """
     is_lof = _has(v, LOF_CONSEQUENCES)
     if not (is_lof or "start_lost" in v.consequence):
         return None
+    start_loss = "start_lost" in v.consequence
+    if is_lof and not _has(v, {"stop_gained", "frameshift_variant"}) and _splice_null_artifact(v):
+        if not _removes_start_codon(v):
+            return None
+        start_loss = True               # e.g. c.-7_1del called splice_acceptor at its left-aligned position
     note = ctx.lof_mechanism(v.gene, exclude_key=v.key)
     if note is None:
         return None
-    if not is_lof:
+    if start_loss:
         return Evidence("PVS1", "Moderate", f"start_lost; LoF is a disease mechanism ({note})")
     if _has(v, {"stop_gained", "frameshift_variant"}) and _is_last_exon(v):
         return Evidence("PVS1", "Moderate", f"truncating variant in last exon, likely escapes NMD ({note})")

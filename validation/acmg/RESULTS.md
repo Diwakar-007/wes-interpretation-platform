@@ -8,20 +8,20 @@ Truth: ClinVar classifications collapsed to P/LP, VUS, B/LB. The engine never se
 
 | ClinVar \ wesinterp | P/LP | VUS | B/LB | total |
 |---|---:|---:|---:|---:|
-| **P/LP** | 9141 | 3688 | 16 | 12845 |
-| **VUS** | 240 | 3626 | 217 | 4083 |
-| **B/LB** | 9 | 2989 | 2746 | 5744 |
+| **P/LP** | 9132 | 3697 | 16 | 12845 |
+| **VUS** | 236 | 3630 | 217 | 4083 |
+| **B/LB** | 7 | 2991 | 2746 | 5744 |
 
 - Exact 3-class agreement: **68.4%**
-- Pathogenic variants called P/LP (sensitivity): **71.2%**; called VUS: 3688; called B/LB: **16**
-- Benign variants called B/LB: **47.8%**; called P/LP: **9**
-- When the engine says P/LP it is right (precision): **97.3%**
+- Pathogenic variants called P/LP (sensitivity): **71.1%**; called VUS: 3697; called B/LB: **16**
+- Benign variants called B/LB: **47.8%**; called P/LP: **7**
+- When the engine says P/LP it is right (precision): **97.4%**
 
 ### By consequence
 
 | Consequence | n | agreement | P/LP sens. | B/LB sens. | P→B | B→P |
 |---|---:|---:|---:|---:|---:|---:|
-| LoF (nonsense/frameshift/canonical splice) | 8995 | 92.8% | 93.9% | 15.4% | 1 | 5 |
+| LoF (nonsense/frameshift/canonical splice) | 8995 | 92.8% | 93.8% | 15.4% | 1 | 3 |
 | missense | 8218 | 53.7% | 26.1% | 43.6% | 14 | 4 |
 | synonymous | 2421 | 36.9% | 0.0% | 35.2% | 1 | 0 |
 | intronic | 1417 | 74.4% | 0.0% | 75.6% | 0 | 0 |
@@ -44,7 +44,7 @@ How often each criterion fires in each truth class. A good pathogenic criterion 
 | PM5 | 2041 (15.9%) | 521 | 37 (0.6%) | 98.2% |
 | PP3 | 2737 (21.3%) | 1114 | 188 (3.3%) | 93.6% |
 | PS1 | 197 (1.5%) | 20 | 0 (0.0%) | 100.0% |
-| PVS1 | 8737 (68.0%) | 184 | 11 (0.2%) | 99.9% |
+| PVS1 | 8731 (68.0%) | 180 | 9 (0.2%) | 99.9% |
 
 ## Two stars, random sample (multiple submitters, no conflicts)
 
@@ -52,21 +52,21 @@ How often each criterion fires in each truth class. A good pathogenic criterion 
 
 | ClinVar \ wesinterp | P/LP | VUS | B/LB | total |
 |---|---:|---:|---:|---:|
-| **P/LP** | 2153 | 843 | 4 | 3000 |
-| **VUS** | 30 | 2164 | 806 | 3000 |
-| **B/LB** | 1 | 1356 | 1643 | 3000 |
+| **P/LP** | 2152 | 844 | 4 | 3000 |
+| **VUS** | 28 | 2166 | 806 | 3000 |
+| **B/LB** | 0 | 1357 | 1643 | 3000 |
 
 - Exact 3-class agreement: **66.2%**
-- Pathogenic variants called P/LP (sensitivity): **71.8%**; called VUS: 843; called B/LB: **4**
-- Benign variants called B/LB: **54.8%**; called P/LP: **1**
-- When the engine says P/LP it is right (precision): **98.6%**
+- Pathogenic variants called P/LP (sensitivity): **71.7%**; called VUS: 844; called B/LB: **4**
+- Benign variants called B/LB: **54.8%**; called P/LP: **0**
+- When the engine says P/LP it is right (precision): **98.7%**
 
 ### By consequence
 
 | Consequence | n | agreement | P/LP sens. | B/LB sens. | P→B | B→P |
 |---|---:|---:|---:|---:|---:|---:|
 | missense | 3876 | 62.4% | 21.7% | 80.0% | 2 | 0 |
-| LoF (nonsense/frameshift/canonical splice) | 2205 | 91.3% | 92.4% | 0.0% | 1 | 1 |
+| LoF (nonsense/frameshift/canonical splice) | 2205 | 91.3% | 92.4% | 0.0% | 1 | 0 |
 | synonymous | 1590 | 48.7% | 0.0% | 48.5% | 1 | 0 |
 | intronic | 683 | 60.8% | 0.0% | 61.2% | 0 | 0 |
 | splice region (non-canonical) | 364 | 36.0% | 0.0% | 21.5% | 0 | 0 |
@@ -88,6 +88,6 @@ How often each criterion fires in each truth class. A good pathogenic criterion 
 | PM5 | 390 (13.0%) | 29 | 1 (0.0%) | 99.7% |
 | PP3 | 538 (17.9%) | 481 | 5 (0.2%) | 99.1% |
 | PS1 | 37 (1.2%) | 0 | 0 (0.0%) | 100.0% |
-| PVS1 | 2153 (71.8%) | 34 | 2 (0.1%) | 99.9% |
+| PVS1 | 2152 (71.7%) | 32 | 1 (0.0%) | 100.0% |
 
-Serious discordances (P/LP ↔ B/LB): 30, listed in `discordant.tsv`.
+Serious discordances (P/LP ↔ B/LB): 27, listed in `discordant.tsv`.
