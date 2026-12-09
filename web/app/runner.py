@@ -111,7 +111,7 @@ def vep_command(vcf_in: Path, vcf_out: Path, stats: Path) -> list:
 
 
 def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress: Progress,
-                        sample_dir: Path | None = None) -> None:
+                        sample_dir: Path | None = None, qc_sample: str | None = None) -> None:
     progress("ACMG classification and gene ranking", 0.85)
     _run(["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
           "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
@@ -124,6 +124,8 @@ def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress
            "--indication", job["indication"] or ""]
     if sample_dir:
         cmd += ["--sample-dir", sample_dir]
+    if qc_sample:
+        cmd += ["--qc-sample", qc_sample]
     _run(cmd, log, C.APP_ENV)
 
 

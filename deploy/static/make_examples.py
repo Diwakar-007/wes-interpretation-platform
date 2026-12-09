@@ -101,7 +101,7 @@ def build_spiked() -> None:
         fh.write(out([BCFTOOLS, "view", "-H", work / "spike.vep.vcf.gz"]))
     subprocess.run([str(BCFTOOLS), "sort", "-Oz", "-o", str(work / "merged.vep.vcf.gz"), str(merged)], check=True)
     merged.unlink()
-    classify_and_report(job, work / "merged.vep.vcf.gz", o, log, progress, sample_dir=RUN)
+    classify_and_report(job, work / "merged.vep.vcf.gz", o, log, progress, sample_dir=RUN, qc_sample="HG002")
     write_job(job, t0)
 
 

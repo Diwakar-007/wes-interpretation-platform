@@ -183,6 +183,24 @@
 </div>
 {% endfor %}
 
+<!-- ===================== UNRELATED P/LP ===================== -->
+{% if findings.unrelated %}
+<div class="keep">
+<h2>Pathogenic variants not explaining the phenotype</h2>
+<p class="small muted">Pathogenic/likely pathogenic variants in genes whose known phenotypes match the patient's poorly
+  (&lt; 60%). They are unlikely to explain the referral; review them as possible incidental findings.</p>
+<table>
+  <tr><th>Gene</th><th>Variant</th><th>Zygosity</th><th>Classification</th><th>Pheno match</th><th>ClinVar</th></tr>
+  {% for f in findings.unrelated %}
+  <tr><td class="gene">{{ f.candidate.gene }}</td><td>{{ f.variant.hgvsc }} {{ f.variant.hgvsp or "" }}</td><td>{{ f.zygosity }}</td>
+      <td><span class="badge {{ class_css[f.variant.classification] }}">{{ f.variant.classification }}</span></td>
+      <td>{{ "%.0f" | format(f.candidate.phenotype_score * 100) }}%</td>
+      <td class="small">{{ f.variant.clinvar_sig | replace("_", " ") or "not reported" }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endif %}
+
 <!-- ===================== CARRIER ===================== -->
 {% if findings.carrier %}
 <div class="keep">

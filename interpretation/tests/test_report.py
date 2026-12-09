@@ -39,6 +39,27 @@ def test_select_findings_tiers():
     assert [x["candidate"]["gene"] for x in f["other"]] == ["WEAK"]
 
 
+def test_plp_in_gene_not_matching_phenotype_is_not_primary():
+    # Real HG002 + spiked SCN1A case: LP variants in poorly matching AD genes (e.g. KCNQ5 38%) were headlined
+    data = _data()
+    data["variants"].append(_variant(5, "0/1", "Likely pathogenic", "OFFTARGET"))
+    data["candidates"].append({"gene": "OFFTARGET", "variants": ["chr1-5-A-T"], "phenotype_score": 0.38,
+                               "fit_weight": 1.0, "inheritance": ["AD"], "inheritance_fit": "fits AD",
+                               "score": 0.34, "matched_phenotypes": []})
+    f = select_findings(data)
+    assert "OFFTARGET" not in [x["candidate"]["gene"] for x in f["primary"]]
+    assert [x["candidate"]["gene"] for x in f["unrelated"]] == ["OFFTARGET"]
+
+
+def test_no_phenotype_lists_plp_but_no_vus_of_interest():
+    data = _data()
+    data["patient_terms"] = []
+    for c in data["candidates"]:
+        c["phenotype_score"] = 1.0                       # what the ranker gives every gene without terms
+    f = select_findings(data)
+    assert [(x["candidate"]["gene"], x["tier"]) for x in f["primary"]] == [("DOM", "Reportable")]
+
+
 def test_same_position_different_genes_not_mixed_up():
     data = _data()
     # an antisense-gene record at the same position as DOM's variant

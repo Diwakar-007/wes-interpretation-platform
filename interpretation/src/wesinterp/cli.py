@@ -170,7 +170,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
 def cmd_report(args: argparse.Namespace) -> int:
     from .report import build_report
     ctx = build_report(args.json, args.out_html, args.out_pdf, sample_id=args.sample_id, sex=args.sex,
-                       indication=args.indication, sample_dir=args.sample_dir)
+                       indication=args.indication, sample_dir=args.sample_dir, qc_sample=args.qc_sample)
     f = ctx["findings"]
     print(f"Report {ctx['report_id']}: {len(f['primary'])} primary, {len(f['carrier'])} carrier, "
           f"{len(f['other'])} other candidates -> {args.out_pdf or args.out_html}", file=sys.stderr)
@@ -227,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--sex", default="Not provided")
     r.add_argument("--indication", default="")
     r.add_argument("--sample-dir", help="pipeline output folder for the sample (adds QC metrics)")
+    r.add_argument("--qc-sample", help="sample name used in the QC file names, if different from --sample-id")
     r.set_defaults(func=cmd_report)
 
     s = sub.add_parser("hpo-search", help="search HPO terms by name (autocomplete)")

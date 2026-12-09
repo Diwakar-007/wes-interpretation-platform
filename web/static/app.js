@@ -318,17 +318,18 @@ async function renderJob(id) {
   const header = j => `
     <div class="page-head">
       <div>
-        <div class="muted" style="font-size:12px"><a href="#/jobs">← Analyses</a></div>
+        <div class="muted" style="font-size:12px">${STATIC ? `<a href="#/">← Examples</a>` : `<a href="#/jobs">← Analyses</a>`}</div>
         <h1>${esc(j.sample_id)} <span class="status ${j.status}" style="font-size:13px;vertical-align:middle">${j.status}</span></h1>
         <div class="meta-line"><span>${j.mode.toUpperCase()} input</span><span>Sex: ${esc(j.sex || "Not provided")}</span>
-          <span>Submitted ${fmtTime(j.created)}</span>${j.indication ? `<span>Indication: ${esc(j.indication)}</span>` : ""}</div>
+          <span>${STATIC ? "Computed" : "Submitted"} ${fmtTime(j.created)}</span></div>
       </div>
-      <div class="row" style="flex:0 0 auto">
+      <div class="actions">
         ${j.has_report ? `<a class="btn btn-primary" href="api/jobs/${j.id}/report.pdf" target="_blank">Download PDF report</a>
-          <a class="btn btn-ghost" href="api/jobs/${j.id}/report.html" target="_blank">HTML</a>
-          <a class="btn btn-ghost" href="api/jobs/${j.id}/variants.tsv" download>TSV</a>` : ""}
+          <a class="btn btn-ghost" href="api/jobs/${j.id}/report.html" target="_blank">HTML report</a>
+          <a class="btn btn-ghost" href="api/jobs/${j.id}/variants.tsv" download>All variants (TSV)</a>` : ""}
       </div>
-    </div>`;
+    </div>
+    ${j.indication ? `<p class="indication"><b>Indication</b>${esc(j.indication)}</p>` : ""}`;
 
   if (job.status !== "done") {
     const drawProgress = j => {
@@ -365,38 +366,78 @@ async function renderJob(id) {
 }
 
 /* ------------------------------------------------------------------ results */
-function summarize(data) {
+/* Same tiers as the PDF report (wesinterp/report/builder.py: select_findings). */
+const MIN_PHENOTYPE = 0.6;
+const PLP = ["Pathogenic", "Likely pathogenic"];
+const PAR_X = [[10001, 2781479], [155701383, 156030895]];      // GRCh38 pseudoautosomal regions
+
+/* A heterozygous call on chrX outside the PARs is impossible in a male: usually mis-mapped reads (e.g. from a Y homolog). */
+function xHetInMale(v, job) {
+  if (!job || job.sex !== "Male" || !/^(chr)?X$/.test(v.chrom)) return false;
+  if (PAR_X.some(([a, b]) => v.pos >= a && v.pos <= b)) return false;
+  return zygosity(v.genotype) === "Heterozygous";
+}
+const clinvarDisagrees = v => v.clinvar_concordance === "discordant";
+const variantName = v => `${v.gene} ${v.hgvsp || v.hgvsc || vkey(v)}`;
+
+function variantNotes(v, job) {
+  let html = "";
+  if (clinvarDisagrees(v)) {
+    const sig = v.clinvar_sig || "";
+    const tone = /conflicting/i.test(sig) ? "other" : /pathogenic/i.test(sig) ? "" : /benign/i.test(sig) ? "benign" : "other";
+    html += `<span class="chip-note clinvar ${tone}" title="ClinVar (≥2 stars) classifies this variant differently">ClinVar: ${esc(sig.replaceAll("_", " "))}</span>`;
+  }
+  if (xHetInMale(v, job)) html += `<span class="chip-note qc" title="Heterozygous chrX call in a male outside the pseudoautosomal regions">QC: chrX het in male</span>`;
+  return html;
+}
+
+function summarize(data, job) {
   const byKey = new Map(data.variants.map(v => [`${vkey(v)}|${v.gene}`, v]));
-  const reportable = [], vusInterest = [];
+  const hasTerms = (data.patient_terms || []).length > 0;
+  const reportable = [], unrelated = [], vusInterest = [], disagree = [];
   for (const c of data.candidates || []) {
     for (const k of c.variants) {
       const v = byKey.get(`${k}|${c.gene}`); if (!v) continue;
       const carrier = c.inheritance_fit.includes("carrier");
-      if (["Pathogenic", "Likely pathogenic"].includes(v.classification) && !carrier) reportable.push(c.gene);
-      else if (v.classification === "Uncertain significance" && c.phenotype_score >= 0.6 && (c.fit_weight ?? 0) >= 0.8) vusInterest.push(c.gene);
+      const matches = !hasTerms || c.phenotype_score >= MIN_PHENOTYPE;
+      if (PLP.includes(v.classification) && !carrier) (matches ? reportable : unrelated).push(c.gene);
+      else if (v.classification === "Uncertain significance" && matches && (c.fit_weight ?? 0) >= 0.8) vusInterest.push(c.gene);
+      if (clinvarDisagrees(v) && /pathogenic/i.test(v.clinvar_sig) && !/conflicting/i.test(v.clinvar_sig)
+          && !PLP.includes(v.classification) && matches) disagree.push(v);
     }
   }
   const uniq = a => [...new Set(a)];
-  if (!(data.patient_terms || []).length) {
-    const plp = uniq(data.variants.filter(v => ["Pathogenic", "Likely pathogenic"].includes(v.classification)).map(v => v.gene));
-    return { cls: plp.length ? "vus" : "negative", genes: plp,
+  const notes = [];
+  if (hasTerms && unrelated.length)
+    notes.push(`Also found: pathogenic/likely pathogenic variant(s) in ${uniq(unrelated).map(g => `<i>${esc(g)}</i>`).join(", ")}, genes that match this phenotype poorly (&lt; ${MIN_PHENOTYPE * 100}%). Unlikely to explain the referral.`);
+  for (const v of disagree)
+    notes.push(`ClinVar classifies <b>${esc(variantName(v))}</b> as <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. The automated rules call it ${esc(v.classification.toLowerCase())}: the decisive evidence for it (functional studies, affected families) is not in a VCF.`);
+  const flagged = data.variants.filter(v => PLP.includes(v.classification) && xHetInMale(v, job));
+  if (flagged.length)
+    notes.push(`QC: ${flagged.map(v => `<b>${esc(variantName(v))}</b>`).join(", ")} ${flagged.length > 1 ? "are" : "is a"} heterozygous chrX call${flagged.length > 1 ? "s" : ""} in a male, which is biologically implausible outside the pseudoautosomal regions. Likely mis-mapped reads; confirm before reporting.`);
+
+  if (!hasTerms) {
+    const plp = uniq(reportable);
+    return { cls: plp.length ? "vus" : "negative", genes: plp, notes,
              head: plp.length ? `No phenotype provided: ${plp.length} gene(s) with P/LP variants listed for review, not interpreted against a clinical picture`
                               : "No phenotype provided and no P/LP variants" };
   }
-  if (reportable.length) return { cls: "positive", head: "Positive: pathogenic / likely pathogenic variant(s) in phenotype-relevant gene(s)", genes: uniq(reportable) };
-  if (vusInterest.length) return { cls: "vus", head: "Uncertain: variant(s) of uncertain significance in strongly phenotype-matched gene(s)", genes: uniq(vusInterest) };
-  return { cls: "negative", head: "Negative: no reportable variants identified", genes: [] };
+  if (reportable.length) return { cls: "positive", head: "Positive: pathogenic / likely pathogenic variant(s) in phenotype-relevant gene(s)", genes: uniq(reportable), notes };
+  if (vusInterest.length) return { cls: "vus", head: "Uncertain: variant(s) of uncertain significance in strongly phenotype-matched gene(s)", genes: uniq(vusInterest), notes };
+  return { cls: "negative", head: "Negative: no reportable variants identified", genes: [], notes };
 }
 
 function renderResults(job, data, headerHtml) {
-  const sum = summarize(data);
-  const counts = Object.fromEntries(CLASS_ORDER.map(c => [c, data.variants.filter(v => v.classification === c).length]));
+  data._job = job;
+  const sum = summarize(data, job);
+  const counts = data.class_counts || Object.fromEntries(CLASS_ORDER.map(c => [c, data.variants.filter(v => v.classification === c).length]));
   view.innerHTML = headerHtml + `
     <div class="alert ${sum.cls}"><div class="headline">${esc(sum.head)}</div>
       ${sum.genes.length ? `Gene(s): <b><i>${sum.genes.map(esc).join(", ")}</i></b>. ` : ""}
-      ${sum.cls === "negative" ? "No variant met the reporting criteria. This does not exclude a genetic cause." : "Review the evidence below before any interpretation."}</div>
+      ${sum.cls === "negative" ? "No variant met the reporting criteria. This does not exclude a genetic cause." : "Review the evidence below before any interpretation."}
+      ${sum.notes.length ? `<ul class="summary-notes">${sum.notes.map(n => `<li>${n}</li>`).join("")}</ul>` : ""}</div>
     <div class="row" style="margin-top:14px">
-      ${CLASS_ORDER.map(c => `<div class="card" style="padding:12px 14px"><div style="font-size:1.5rem;font-weight:700">${counts[c]}</div>${badge(c)}</div>`).join("")}
+      ${CLASS_ORDER.map(c => `<div class="card" style="padding:12px 14px"><div style="font-size:1.5rem;font-weight:700">${(counts[c] || 0).toLocaleString()}</div>${badge(c)}</div>`).join("")}
     </div>
     ${(data.patient_terms || []).length ? `<div class="chips" style="margin-top:14px">${data.patient_terms.map(t => `<span class="chip" style="padding-right:10px">${esc(t.name)} <span class="mono">${esc(t.id)}</span></span>`).join("")}</div>` : ""}
     <div class="tabs" role="tablist">
@@ -418,6 +459,7 @@ function renderResults(job, data, headerHtml) {
 function renderCandidates(el, data) {
   const cands = data.candidates || [];
   const byKey = new Map(data.variants.map(v => [`${vkey(v)}|${v.gene}`, v]));
+  const hasTerms = (data.patient_terms || []).length > 0;
   if (!cands.length) { el.innerHTML = `<div class="card empty">No candidate genes: no rare coding/splice variant that is not benign.</div>`; return; }
   el.innerHTML = `<div class="card" style="padding:0"><div class="table-wrap"><table>
     <thead><tr><th>#</th><th>Gene</th><th>Score</th><th>Phenotype match</th><th>Inheritance</th><th>Fit</th><th>Variants</th></tr></thead><tbody>
@@ -426,10 +468,11 @@ function renderCandidates(el, data) {
       return `<tr>
         <td class="muted">${i + 1}</td><td class="gene">${esc(c.gene)}</td>
         <td><div class="bar" title="${c.score}"><i style="width:${Math.min(100, c.score * 100)}%"></i></div><span class="muted" style="font-size:11px">${c.score.toFixed(3)}</span></td>
-        <td>${Math.round(c.phenotype_score * 100)}%<div class="muted" style="font-size:11px;max-width:260px">${esc([...new Set((c.matched_phenotypes || []).filter(m => m.ic > 0).map(m => m.matched_name))].slice(0, 3).join(", "))}</div></td>
+        <td>${hasTerms ? `${Math.round(c.phenotype_score * 100)}%<div class="muted" style="font-size:11px;max-width:260px">${esc([...new Set((c.matched_phenotypes || []).filter(m => m.ic > 0).map(m => m.matched_name))].slice(0, 3).join(", "))}</div>`
+                        : `<span class="muted" title="No phenotype terms were given">n/a</span>`}</td>
         <td>${esc((c.inheritance || []).join("/") || "?")}</td>
         <td class="muted" style="max-width:200px">${esc(c.inheritance_fit)}</td>
-        <td>${vs.map(v => `<div><a href="#" data-v="${esc(vkey(v))}|${esc(v.gene)}">${esc(v.hgvsp || v.hgvsc || vkey(v))}</a> ${badge(v.classification)} <span class="muted">${zygosity(v.genotype)}</span></div>`).join("")}</td>
+        <td>${vs.map(v => `<div><a href="#" data-v="${esc(vkey(v))}|${esc(v.gene)}">${esc(v.hgvsp || v.hgvsc || vkey(v))}</a> ${badge(v.classification)} <span class="muted">${zygosity(v.genotype)}</span>${variantNotes(v, data._job)}</div>`).join("")}</td>
       </tr>`;
     }).join("")}</tbody></table></div></div>`;
   el.querySelectorAll("a[data-v]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); openVariant(byKey.get(a.dataset.v), data); }));
@@ -468,7 +511,7 @@ function renderVariantTable(el, data) {
       <td class="gene">${esc(v.gene || "-")}</td>
       <td><div>${esc(v.hgvsp || v.hgvsc || "")}</div><div class="muted mono" style="font-size:11px">${esc(vkey(v))}</div></td>
       <td>${esc((v.consequence || []).join(", ").replaceAll("_", " "))}</td>
-      <td>${zygosity(v.genotype)}</td><td>${fmtAF(v.popmax_af)}</td><td>${v.revel ?? "-"}</td>
+      <td>${zygosity(v.genotype)}${xHetInMale(v, data._job) ? variantNotes({ ...v, clinvar_concordance: "" }, data._job) : ""}</td><td>${fmtAF(v.popmax_af)}</td><td>${v.revel ?? "-"}</td>
       <td style="max-width:150px">${esc((v.clinvar_sig || "").replaceAll("_", " ")) || '<span class="muted">-</span>'}</td>
       <td>${(v.evidence || []).map(e => `<span class="crit ${e.points < 0 ? "ben" : "path"}">${esc(e.code)}</span>`).join("") || '<span class="muted">none</span>'}</td>
       <td>${badge(v.classification)}</td></tr>`).join("")
@@ -497,6 +540,7 @@ function openVariant(v, data) {
   $("#drawer-body").innerHTML = `
     <h2 id="drawer-title" style="margin-right:30px"><span class="gene">${esc(v.gene)}</span> ${esc(v.hgvsp || v.hgvsc)}</h2>
     <div>${badge(v.classification)} <span class="muted">${v.points >= 0 ? "+" : ""}${v.points} points</span></div>
+    ${xHetInMale(v, data._job) ? `<div class="alert vus" style="margin-top:12px;font-size:13px"><b>QC warning.</b> Heterozygous call on chrX in a male, outside the pseudoautosomal regions. A male has one X, so this usually means reads from a similar sequence elsewhere (for example a Y-chromosome homolog) mis-mapped here. Confirm with an orthogonal method before reporting.</div>` : ""}
     ${v.clinvar_concordance === "discordant" ? `<div class="alert vus" style="margin-top:12px;font-size:13px"><b>Discordant with ClinVar.</b> ClinVar (≥2★) says <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. Automated criteria cannot use functional, segregation or case data, so this needs expert review.</div>` : ""}
     <dl class="kv">
       <dt>Position (GRCh38)</dt><dd class="mono">${esc(v.chrom)}:${v.pos} ${esc(v.ref)}&gt;${esc(v.alt)}</dd>

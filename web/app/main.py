@@ -89,6 +89,10 @@ def shown_results(data: dict, all: bool = False) -> dict:
     """Variants shown in the browser: candidates, P/LP and protein-coding variants with a relevant
     consequence (a full exome has ~100k records, mostly intronic). `total_records` keeps the full count."""
     total = len(data["variants"])
+    counts: dict[str, int] = {}
+    for v in data["variants"]:
+        counts[v["classification"]] = counts.get(v["classification"], 0) + 1
+    data["class_counts"] = counts          # counts over ALL records, not just the ones sent to the browser
     if not all:
         in_candidates = {(k, c["gene"]) for c in data.get("candidates", []) for k in c["variants"]}
         data["variants"] = [

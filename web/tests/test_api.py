@@ -83,6 +83,7 @@ def test_job_lifecycle_and_results_filter(client):
     assert job["status"] == "done" and job["has_report"] and job["hpo_terms"] == ["HP:0001250"]
     res = client.get(f"/api/jobs/{job['id']}/results").json()
     assert len(res["variants"]) == 1 and res["total_records"] == 2       # intron variant hidden by default
+    assert res["class_counts"] == {"Uncertain significance": 2}           # counts cover hidden records too
     assert len(client.get(f"/api/jobs/{job['id']}/results", params={"all": True}).json()["variants"]) == 2
     assert client.get(f"/api/jobs/{job['id']}/report.pdf").content.startswith(b"%PDF")
 
