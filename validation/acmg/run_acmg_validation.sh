@@ -38,12 +38,19 @@ if [ ! -s "$OUT/truth.vep.vcf.gz.tbi" ]; then
   tabix -f -p vcf "$OUT/truth.vep.vcf.gz"
 fi
 
+SPLICE_ARGS=()
+if [ -z "${NO_SPLICEAI:-}" ] && [ -x "$HOME/miniforge3/envs/spliceai/bin/python" ]; then
+  echo "== $(date) SpliceAI (local CPU; hours on first run, resumable) =="
+  bash "$HERE/../../scripts/run_spliceai.sh" "$OUT/truth.vep.vcf.gz" "$OUT/spliceai"
+  SPLICE_ARGS=(--spliceai "$OUT/spliceai/spliceai.vcf.gz")
+fi
+
 echo "== $(date) classify =="
 conda activate wesapp
 wesinterp classify --vcf "$OUT/truth.vep.vcf.gz" \
   --loeuf "$ANN/gnomad/gnomad.v4.1.constraint_metrics.tsv" \
   --clinvar-index "$ANN/clinvar/clinvar_protein_index.tsv.gz" \
-  --hpo-dir "$ANN/hpo" \
+  --hpo-dir "$ANN/hpo" "${SPLICE_ARGS[@]}" \
   --out "$OUT/predictions.acmg.tsv"
 
 echo "== $(date) evaluate =="
