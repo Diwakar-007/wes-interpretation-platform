@@ -210,6 +210,50 @@ def test_pm1_disabled_without_benign_index(ctx):
     assert c.pm1(make_variant(), ctx) is None
 
 
+# ---------------- SpliceAI (Walker 2023)
+def test_spliceai_pp3_for_intronic_variant(ctx):
+    v = make_variant(consequence=["intron_variant"], hgvsp="", spliceai=0.45, spliceai_note="acceptor gain 0.45 at -12 bp")
+    e = c.pp3_bp4(v, ctx)
+    assert e.label == "PP3" and "acceptor gain" in e.reason
+
+
+def test_spliceai_bp4_for_intronic_low_score(ctx):
+    v = make_variant(consequence=["intron_variant"], hgvsp="", spliceai=0.02)
+    assert c.pp3_bp4(v, ctx).label == "BP4"
+
+
+def test_spliceai_no_bp4_for_utr_or_unscored(ctx):
+    assert c.pp3_bp4(make_variant(consequence=["5_prime_UTR_variant"], hgvsp="", spliceai=0.0), ctx) is None
+    assert c.pp3_bp4(make_variant(consequence=["intron_variant"], hgvsp=""), ctx) is None
+
+
+def test_missense_benign_revel_but_splice_effect(ctx):
+    v = make_variant(revel=0.05, spliceai=0.6)
+    assert c.pp3_bp4(v, ctx).label == "PP3"          # splicing PP3 wins over REVEL BP4
+    v = make_variant(revel=0.05, spliceai=0.15)
+    assert c.pp3_bp4(v, ctx) is None                 # grey zone: splice impact not excluded, no BP4
+    v = make_variant(revel=0.05, spliceai=0.01)
+    assert c.pp3_bp4(v, ctx).code == "BP4"
+
+
+def test_missense_strong_revel_kept_over_splice(ctx):
+    assert c.pp3_bp4(make_variant(revel=0.95, spliceai=0.5), ctx).strength == "Strong"
+
+
+def test_bp7_uses_spliceai(ctx):
+    syn = dict(consequence=["synonymous_variant", "splice_region_variant"], hgvsp="p.Leu10=")
+    assert c.bp7(make_variant(**syn, spliceai=0.03), ctx).label == "BP7"
+    assert c.bp7(make_variant(**syn, spliceai=0.3), ctx) is None
+    assert c.pp3_bp4(make_variant(**syn, spliceai=0.3), ctx).label == "PP3"
+
+
+def test_spliceai_info_parsing():
+    from wesinterp.spliceai import parse_info
+    got = parse_info("X=1;SpliceAI=A|GENE1|0.00|0.91|0.00|0.02|-2|-1|34|5,A|GENE2|0.10|0.00|0.00|0.00|3|0|0|0")
+    assert got["GENE1"] == (0.91, "acceptor loss 0.91 at -1 bp")
+    assert got["GENE2"][0] == 0.10
+
+
 # ---------------- BA1 exception list
 def test_ba1_exception_list_skips_ba1_and_bs1(ctx):
     hfe = make_variant(gene="HFE", hgvsc="NM_000410.4:c.845G>A", popmax_af=0.07)

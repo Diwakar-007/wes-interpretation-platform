@@ -37,6 +37,8 @@ class Variant:
     revel: float | None = None
     am_class: str = ""
     am_score: float | None = None
+    spliceai: float | None = None           # max SpliceAI delta score; None = not scored
+    spliceai_note: str = ""                 # e.g. "donor loss 0.91 at +1 bp"
     clinvar_sig: str = ""
     clinvar_review: str = ""
     clinvar_disease: str = ""

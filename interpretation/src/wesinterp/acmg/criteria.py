@@ -239,19 +239,43 @@ def pm4(v: Variant, ctx: Context) -> Evidence | None:
     return None
 
 
+SPLICE_BP4_CONSEQUENCES = {"intron_variant", "splice_region_variant", "splice_donor_5th_base_variant",
+                           "splice_donor_region_variant", "splice_polypyrimidine_tract_variant"}
+
+
 def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
-    """Computational evidence from REVEL, calibrated by Pejaver et al. 2022. Missense only."""
-    if not _is_missense(v) or v.revel is None:
+    """Computational evidence: REVEL for missense (Pejaver et al. 2022) and SpliceAI for splicing
+    (Walker et al. 2023). PP3 is applied once, at the strongest level either predictor supports.
+      - missense: REVEL PP3 if met, else SpliceAI >= 0.2 -> PP3_Supporting. REVEL BP4 only when SpliceAI
+        (if scored) also predicts no splicing impact (<= 0.1).
+      - other non-null variants: SpliceAI >= 0.2 -> PP3_Supporting; <= 0.1 -> BP4_Supporting for intronic and
+        non-canonical splice-region variants (synonymous variants use BP7 instead; UTR variants can act through
+        other mechanisms, so no BP4).
+    """
+    t, sp = ctx.thresholds, v.spliceai
+    splice_pp3 = sp is not None and sp >= t.spliceai_pp3 and not _has(v, LOF_CONSEQUENCES)
+    splice_note = f"SpliceAI {v.spliceai_note}" if v.spliceai_note else f"SpliceAI {sp}"
+    if _is_missense(v) and v.revel is not None:
+        s = v.revel
+        for cut, strength in ((t.revel_pp3_strong, "Strong"), (t.revel_pp3_moderate, "Moderate"),
+                              (t.revel_pp3_supporting, "Supporting")):
+            if s >= cut:
+                return Evidence("PP3", strength, f"REVEL {s:.3f} >= {cut}")
+        if splice_pp3:
+            return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3} (REVEL {s:.3f})")
+        if sp is not None and sp > t.spliceai_bp4:
+            return None             # protein effect predicted benign, but a splice effect is not excluded
+        for cut, strength in ((t.revel_bp4_strong, "Strong"), (t.revel_bp4_moderate, "Moderate"),
+                              (t.revel_bp4_supporting, "Supporting")):
+            if s <= cut:
+                extra = f"; SpliceAI {sp:.2f} <= {t.spliceai_bp4}" if sp is not None else ""
+                return Evidence("BP4", strength, f"REVEL {s:.3f} <= {cut}{extra}")
         return None
-    t, s = ctx.thresholds, v.revel
-    for cut, strength in ((t.revel_pp3_strong, "Strong"), (t.revel_pp3_moderate, "Moderate"),
-                          (t.revel_pp3_supporting, "Supporting")):
-        if s >= cut:
-            return Evidence("PP3", strength, f"REVEL {s:.3f} >= {cut}")
-    for cut, strength in ((t.revel_bp4_strong, "Strong"), (t.revel_bp4_moderate, "Moderate"),
-                          (t.revel_bp4_supporting, "Supporting")):
-        if s <= cut:
-            return Evidence("BP4", strength, f"REVEL {s:.3f} <= {cut}")
+    if splice_pp3:
+        return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3}")
+    if (sp is not None and sp <= t.spliceai_bp4 and _has(v, SPLICE_BP4_CONSEQUENCES)
+            and not _has(v, LOF_CONSEQUENCES | {"synonymous_variant", "missense_variant"} | INFRAME_CONSEQUENCES)):
+        return Evidence("BP4", "Supporting", f"SpliceAI {sp:.2f} <= {t.spliceai_bp4}: no splicing impact predicted")
     return None
 
 
@@ -275,8 +299,15 @@ def bs1(v: Variant, ctx: Context) -> Evidence | None:
 
 
 def bp7(v: Variant, ctx: Context) -> Evidence | None:
-    """Synonymous change outside the splice region (no splice predictor yet, so splice-region excluded)."""
-    if "synonymous_variant" in v.consequence and "splice_region_variant" not in v.consequence:
+    """Synonymous change with no predicted splicing impact. With SpliceAI: score <= 0.1 (also inside the splice
+    region). Without it (common variants are not scored): only outside the splice region."""
+    if "synonymous_variant" not in v.consequence:
+        return None
+    if v.spliceai is not None:
+        if v.spliceai <= ctx.thresholds.spliceai_bp4:
+            return Evidence("BP7", "Supporting", f"synonymous, SpliceAI {v.spliceai:.2f} <= {ctx.thresholds.spliceai_bp4}")
+        return None
+    if "splice_region_variant" not in v.consequence:
         return Evidence("BP7", "Supporting", "synonymous, outside splice region")
     return None
 

@@ -22,7 +22,7 @@ from .vcf_reader import read_vep_vcf
 TSV_COLUMNS = ["chrom", "pos", "ref", "alt", "genotype", "gene", "transcript", "consequence", "hgvsc", "hgvsp",
                "rsid", "popmax_af", "revel", "am_class", "clinvar_sig", "clinvar_review", "clinvar_disease",
                "criteria", "points", "classification", "clinvar_concordance", "evidence_detail",
-               "engine_classification", "classification_basis"]
+               "engine_classification", "classification_basis", "spliceai"]
 
 
 def _fmt(x) -> str:
@@ -105,7 +105,13 @@ def cmd_classify(args: argparse.Namespace) -> int:
               file=sys.stderr)
     if not benign_index:
         print("  note: ClinVar benign missense index not found; PM1 (hotspot) is not applied", file=sys.stderr)
-    results =[classify_variant(v, ctx) for v in read_vep_vcf(args.vcf, pass_only=not args.all_filters)]
+    variants = read_vep_vcf(args.vcf, pass_only=not args.all_filters)
+    if args.spliceai:
+        from .spliceai import annotate, load_scores
+        scores = load_scores(args.spliceai)
+        print(f"  SpliceAI scores for {len(scores)} sites", file=sys.stderr)
+        variants = annotate(variants, scores)
+    results = [classify_variant(v, ctx) for v in variants]
 
     candidates = []
     patient_terms: list[str] = []
@@ -136,7 +142,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
                 v.hgvsc, v.hgvsp, v.rsid, v.popmax_af, v.revel, v.am_class, v.clinvar_sig, v.clinvar_review,
                 v.clinvar_disease, r.criteria, r.points, r.classification, r.clinvar_concordance,
                 " | ".join(f"{e.label}: {e.reason}" for e in r.evidence),
-                r.engine_classification, r.classification_basis)])
+                r.engine_classification, r.classification_basis, v.spliceai)])
 
     if args.json:
         with open(args.json, "w") as fh:
@@ -186,6 +192,13 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_spliceai_select(args: argparse.Namespace) -> int:
+    from .spliceai import select_variants
+    n = select_variants(args.vcf, args.out, max_af=args.max_af, pass_only=not args.all_filters)
+    print(f"{n} variants selected for SpliceAI -> {args.out}", file=sys.stderr)
+    return 0
+
+
 def cmd_hpo_search(args: argparse.Namespace) -> int:
     from pathlib import Path
 
@@ -226,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
                                             "(default: ../clingen/ relative to --clinvar-index)")
     c.add_argument("--clinvar-benign-index", help="ClinVar benign missense index for PM1 "
                                                   "(default: clinvar_missense_benign.tsv.gz next to --clinvar-index)")
+    c.add_argument("--spliceai", help="SpliceAI output VCF for the variants from `spliceai-select` (enables splice "
+                                      "PP3/BP4 and SpliceAI-aware BP7)")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")
@@ -243,6 +258,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--sample-dir", help="pipeline output folder for the sample (adds QC metrics)")
     r.add_argument("--qc-sample", help="sample name used in the QC file names, if different from --sample-id")
     r.set_defaults(func=cmd_report)
+
+    sp = sub.add_parser("spliceai-select", help="write the variants worth scoring with SpliceAI as a sites-only VCF")
+    sp.add_argument("--vcf", required=True, help="VEP-annotated VCF")
+    sp.add_argument("--out", required=True, help="output VCF (input for `spliceai -I`)")
+    sp.add_argument("--max-af", type=float, default=0.01, help="skip variants with gnomAD popmax AF >= this")
+    sp.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
+    sp.set_defaults(func=cmd_spliceai_select)
 
     s = sub.add_parser("hpo-search", help="search HPO terms by name (autocomplete)")
     s.add_argument("query")

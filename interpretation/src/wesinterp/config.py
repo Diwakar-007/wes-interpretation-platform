@@ -33,6 +33,10 @@ class Thresholds:
     revel_bp4_moderate: float = 0.183
     revel_bp4_strong: float = 0.016
 
+    # --- SpliceAI, ClinGen SVI splicing subgroup (Walker et al. 2023, AJHG 110:1046) ---
+    spliceai_pp3: float = 0.2   # >= : splicing impact predicted (PP3)
+    spliceai_bp4: float = 0.1   # <= : no splicing impact predicted (BP4; required for BP7)
+
     # --- PVS1: loss of function must be a known disease mechanism for the gene ---
     # Any of: ClinGen haploinsufficiency score 3 (dominant) or 30 (recessive);
     # at least `lof_clinvar_min` OTHER pathogenic truncating variants in ClinVar (>= 1 star);
