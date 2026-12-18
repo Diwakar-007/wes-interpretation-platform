@@ -42,7 +42,7 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 |---|---|
 | **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller, mosdepth + MultiQC QC |
 | **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint; SpliceAI scored locally for rare non-null variants (~1,700 per exome, ~25 min on CPU) |
-| **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 10 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system |
+| **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 11 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system |
 | **Phenotype ranking** | HPO ontology parser; Resnik information-content similarity; inheritance- and zygosity-aware gene scores |
 | **Report** | Jinja2 + WeasyPrint PDF: primary findings, evidence tables, carrier findings, QC, methods, limitations |
 | **Web app** (`web/`) | FastAPI + SQLite job queue + background worker; vanilla-JS single-page UI (upload, HPO autocomplete, results, evidence drawer) |
@@ -54,8 +54,8 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | PVS1 | Null variant (nonsense, frameshift, canonical splice, start-lost) where **LoF is a known disease mechanism**: ClinGen haploinsufficiency 3 / autosomal recessive 30, ≥ 3 other pathogenic truncating ClinVar variants (leave-one-out), or gnomAD LOEUF < 0.6. Downgraded for last-exon truncations (NMD escape), start-lost, and indels confined to a UTR splice site |
 | PS1 / PM5 | Same amino-acid change / different change at the same residue as a ClinVar P/LP missense variant (excluding the variant itself) |
 | PM1 | Hotspot: ClinVar P/LP missense at ≥ 4 other residues within ±5 amino acids, and no benign missense in that window |
-| PM2_Supporting | Absent or popmax AF < 0.01% in gnomAD (ClinGen SVI 2020) |
-| PM4 | In-frame indel or stop-loss |
+| PM2_Supporting | Absent from gnomAD, or popmax AF below an **inheritance-aware** cut-off scaled to gnomAD v4: 0.01% for recessive genes, 0.001% otherwise |
+| PM4 / BP3 | In-frame indel or stop-loss / in-frame indel inside a tandem repeat of the reference (1–6 bp unit, ≥ 4 copies, ≥ 12 bp), which gets BP3 instead of PM4. Genes whose coding repeat expansions cause disease (PHOX2B, ARX, HTT, ATXNs, …) are exempt |
 | PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) for missense; **SpliceAI** (Walker 2023): ≥ 0.2 → PP3_Supporting, ≤ 0.1 → BP4_Supporting for intronic and splice-region variants, except donor +3..+6 and the polypyrimidine tract. Missense BP4 also needs SpliceAI ≤ 0.1 |
 | BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
 | BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
@@ -76,12 +76,13 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,535** | 3,303 | 7 |
-| **VUS** (4,083) | 349 | 3,515 | 219 |
-| **B/LB** (5,744) | 8 | 2,787 | **2,949** |
+| **P/LP** (12,845) | **9,530** | 3,308 | 7 |
+| **VUS** (4,083) | 347 | 3,462 | 274 |
+| **B/LB** (5,744) | 8 | 2,103 | **3,633** |
 
 - **Precision for P/LP: 96.4%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel agrees.
-- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.5% for missense.
+- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.4% for missense.
+- **Benign variants called B/LB: 63.2%** (70.8% on the 2★ sample).
 - **Serious errors are rare:** 7 pathogenic variants were called benign and 8 benign variants were called pathogenic, out of 18,589.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
@@ -117,6 +118,22 @@ called 5 expert-panel pathogenic variants benign, among them GAA c.-32-13T>G (th
 RPE65 c.11+5G>A. SpliceAI is known to under-call these positions, so a low score there no longer counts as BP4. The
 remaining SpliceAI misses are deep-intronic pseudoexon variants (e.g. VPS13B c.4224+655C>T), a known blind spot.
 
+**Rarity (PM2).** PM2 fired on 2,125 expert-panel benign variants and 2,052 of them ended as VUS, mostly because its
++1 cancelled their benign evidence (1,375 had only PM2 + BP7). The SVI's 0.01% cut-off dates from gnomAD v2; gnomAD v4 has ~6× more alleles, so 0.01%
+now means ~160 observed alleles. Lowering it to 0.001%, while keeping 0.01% for recessive genes (their pathogenic
+alleles have common healthy carriers), raised benign→B/LB from 51.3% to **63.2%** (2★: 58.3% to 70.8%; synonymous
+35% to 62%). Expert-panel pathogenic→benign errors stayed at 7 (2★: 5 to 6, a deep-intronic variant whose PM2
+no longer offsets a SpliceAI BP4), and 5 expert-panel P/LP calls of 12,845 became VUS.
+Two alternatives were rejected: the recessive cut-off for genes with both dominant and recessive disorders recovered
+4 of those 5 but lost 494 correct benign calls, and dropping PM2 next to BP7 gained more but added 3 pathogenic→benign errors.
+
+**Repeats (PM4/BP3).** ACMG gives PM4 only to in-frame indels outside repeats. A reference-based tandem-repeat check
+moves in-frame indels in poly-Ala/Gln/Pro tracts (FOXG1, MECP2, CDH1, …) from PM4 to BP3: PM4 precision went from
+70.9% to **78.1%** and benign in-frame indels called B/LB from 19% to **50%**. The two expert-panel pathogenic
+variants inside such repeats (VWF p.Lys1408del, HNF4A p.Leu319dup) moved to VUS, not benign. Genes whose coding
+repeat expansions cause disease (PHOX2B, ARX, HTT, …) keep the old rule, since ACMG limits BP3 to repeats without a
+known function.
+
 ### Variant calling vs GIAB HG002
 
 [`validation/giab/`](validation/giab/): the HG002 exome (Agilent SureSelect v5, HiSeq 2×125 bp, downsampled to 30 M read
@@ -141,7 +158,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 70 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 74 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

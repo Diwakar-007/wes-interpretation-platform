@@ -113,6 +113,15 @@ def cmd_classify(args: argparse.Namespace) -> int:
         scores = load_scores(args.spliceai)
         print(f"  SpliceAI scores for {len(scores)} sites", file=sys.stderr)
         variants = annotate(variants, scores)
+    if args.fasta:
+        from .repeats import annotate_repeats
+        variants = annotate_repeats(variants, args.fasta)
+        n_rep = sum(1 for v in variants if v.repeat)
+        n_chk = sum(1 for v in variants if v.repeat is not None)
+        print(f"  tandem-repeat check: {n_rep} of {n_chk} in-frame indel records in a repeat", file=sys.stderr)
+    else:
+        print("  note: no --fasta; PM4 is applied without the tandem-repeat check and BP3 is not applied",
+              file=sys.stderr)
     results = [classify_variant(v, ctx) for v in variants]
 
     candidates = []
@@ -243,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
                                                   "(default: clinvar_missense_benign.tsv.gz next to --clinvar-index)")
     c.add_argument("--spliceai", help="SpliceAI output VCF for the variants from `spliceai-select` (enables splice "
                                       "PP3/BP4 and SpliceAI-aware BP7)")
+    c.add_argument("--fasta", help="GRCh38 reference FASTA (plain or bgzip, indexed): enables the tandem-repeat "
+                                   "check for PM4/BP3")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")

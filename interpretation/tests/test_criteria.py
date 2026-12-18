@@ -1,3 +1,4 @@
+import pytest
 from conftest import make_variant
 
 from wesinterp.acmg import criteria as c
@@ -126,6 +127,15 @@ def test_pm2_not_applied_when_common(ctx):
     assert c.pm2(make_variant(popmax_af=0.001), ctx) is None
 
 
+def test_pm2_threshold_depends_on_inheritance(ctx):
+    ctx.gene_modes = {"RECGENE": {"AR"}, "DOMGENE": {"AD"}, "MIXED": {"AD", "AR"}}
+    assert c.pm2(make_variant(gene="RECGENE", popmax_af=5e-5), ctx) is not None    # carriers: < 0.0001 is rare
+    assert c.pm2(make_variant(gene="RECGENE", popmax_af=2e-4), ctx) is None
+    for gene in ("DOMGENE", "MIXED", "UNKNOWN"):
+        assert c.pm2(make_variant(gene=gene, popmax_af=5e-5), ctx) is None        # ~80 gnomAD v4 alleles
+        assert c.pm2(make_variant(gene=gene, popmax_af=5e-6), ctx) is not None
+
+
 def test_ba1_above_5_percent(ctx):
     assert c.ba1(make_variant(popmax_af=0.30), ctx).code == "BA1"
     assert c.ba1(make_variant(popmax_af=0.04), ctx) is None
@@ -157,6 +167,70 @@ def test_revel_indeterminate_range_gives_nothing(ctx):
 # ---------------- PM4 / BP7
 def test_pm4_inframe_deletion(ctx):
     assert c.pm4(make_variant(consequence=["inframe_deletion"]), ctx).points == 2
+    assert c.bp3(make_variant(consequence=["inframe_deletion"]), ctx) is None        # repeat not checked
+
+
+def test_pm4_bp3_tandem_repeat(ctx):
+    in_rep = make_variant(consequence=["inframe_deletion"], repeat="(GCC)x9")
+    assert c.pm4(in_rep, ctx) is None
+    assert c.bp3(in_rep, ctx).points == -1
+    unique = make_variant(consequence=["inframe_insertion"], repeat="")
+    assert c.pm4(unique, ctx).points == 2 and "not in a tandem repeat" in c.pm4(unique, ctx).reason
+    assert c.bp3(unique, ctx) is None
+    # genes whose coding repeats cause disease when expanded: repeat check not applied
+    arx = make_variant(gene="ARX", consequence=["inframe_insertion"], repeat="(GCG)x16")
+    assert c.pm4(arx, ctx).points == 2 and "expansions cause disease" in c.pm4(arx, ctx).reason
+    assert c.bp3(arx, ctx) is None
+    # stop-loss keeps PM4 whatever the repeat context; null variants get neither
+    assert c.pm4(make_variant(consequence=["stop_lost"], repeat="(A)x12"), ctx).points == 2
+    assert c.bp3(make_variant(consequence=["frameshift_variant", "inframe_deletion"], repeat="(A)x12"), ctx) is None
+
+
+def test_find_tract():
+    from wesinterp.repeats import find_tract
+    flank_l, flank_r = "TTGACTGATCGTAC", "TGATCGTTAGCAT"
+    rep = flank_l + "CAG" * 6 + flank_r
+    a = len(flank_l) + 6                                   # delete the 3rd CAG
+    assert find_tract(rep, a, a + 3) == ("CAG", 6)
+    # the same 3 bp deleted from unique sequence
+    uniq = flank_l + "CAGTCAAGGCTA" + flank_r
+    assert find_tract(uniq, len(flank_l), len(flank_l) + 3) is None
+    # three copies are not enough
+    short = flank_l + "CAG" * 3 + flank_r
+    assert find_tract(short, len(flank_l), len(flank_l) + 3) is None
+    # insertion: must be made of the repeat unit
+    gcc = flank_l + "GCC" * 5 + flank_r
+    assert find_tract(gcc, len(flank_l) + 3, len(flank_l) + 3, inserted="GCCGCC") is not None
+    assert find_tract(gcc, len(flank_l) + 3, len(flank_l) + 3, inserted="TTA") is None
+    # composite tract (FOXG1-like CCG/CAG): a deletion spanning both halves is still in a repeat
+    comp = flank_l + "CCG" * 4 + "CAG" * 4 + flank_r
+    assert find_tract(comp, len(flank_l), len(flank_l) + 24) is not None
+    # homopolymer
+    poly = flank_l + "A" * 14 + flank_r
+    assert find_tract(poly, len(flank_l) + 2, len(flank_l) + 5) == ("A", 14)
+
+
+def test_annotate_repeats_vcf_coordinates(tmp_path):
+    """VCF-style records (anchor base + indel) against a real indexed FASTA."""
+    pysam = pytest.importorskip("pysam")
+    from wesinterp.repeats import annotate_repeats
+    left = "ACGTTGCATGCTAGCTAGGATCCATGACTGATCGTAC"          # 37 bp, no repeats
+    seq = left + "CAG" * 7 + "TTGACCATGGTACGATCGATGCTAGTCAGT"
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">chrT\n" + seq + "\n")
+    pysam.faidx(str(fa))
+    anchor = len(left)                                       # 1-based position of the last base of `left`
+    dele = make_variant(chrom="chrT", pos=anchor, ref="C" + "CAG", alt="C", consequence=["inframe_deletion"])
+    ins = make_variant(chrom="chrT", pos=anchor, ref="C", alt="C" + "CAGCAG", consequence=["inframe_insertion"])
+    # a deletion in the unique 3' flank
+    p = len(left) + 21 + 4                                   # inside "TTGACCATGG..."
+    uniq = make_variant(chrom="chrT", pos=p, ref=seq[p - 1:p + 3], alt=seq[p - 1], consequence=["inframe_deletion"])
+    miss = make_variant(chrom="chrT", pos=5)
+    out = annotate_repeats([dele, ins, uniq, miss], str(fa))
+    assert out[0].repeat == "(CAG)x7"
+    assert out[1].repeat == "(CAG)x7"
+    assert out[2].repeat == ""
+    assert out[3].repeat is None                             # not an in-frame indel: not checked
 
 
 def test_bp7_synonymous_outside_splice_region(ctx):

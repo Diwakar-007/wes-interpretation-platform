@@ -128,7 +128,7 @@ def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress
     cmd = ["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
            "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
            "--out", out / "result.acmg.tsv", "--json", out / "result.acmg.json",
-           "--candidates", out / "candidates.tsv"]
+           "--candidates", out / "candidates.tsv", "--fasta", C.FASTA]
     if spliceai:
         cmd += ["--spliceai", spliceai]
     _run(cmd, log, C.APP_ENV)

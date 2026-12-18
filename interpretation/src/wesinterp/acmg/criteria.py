@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..clinvar_index import parse_missense
-from ..config import BA1_EXCEPTIONS, DEFAULT_THRESHOLDS, Thresholds
+from ..config import BA1_EXCEPTIONS, DEFAULT_THRESHOLDS, FUNCTIONAL_REPEAT_GENES, Thresholds
 from ..models import Evidence, Variant
 from ..resources import ClinVarProteinIndex
 
@@ -43,6 +43,16 @@ class Context:
         if modes and modes <= {"AD", "XLD"}:
             return t.bs1_af_dominant, "dominant"
         return t.bs1_af, "mixed/unknown inheritance" if modes else "inheritance unknown"
+
+    def pm2_threshold(self, gene: str) -> tuple[float, str]:
+        """PM2 popmax cut-off: higher for purely recessive genes, whose pathogenic alleles have common healthy carriers.
+        Genes with both dominant and recessive disorders use the dominant cut-off, as for BS1: giving them the
+        recessive one kept 4 more expert-panel P/LP calls (GCK, HBB, LDLR missense) but lost 494 correct benign
+        calls in validation."""
+        modes = self.gene_modes.get(gene, set())
+        if modes and modes <= {"AR", "XLR"}:
+            return self.thresholds.pm2_af_recessive, "recessive"
+        return self.thresholds.pm2_af, "dominant/mixed/unknown inheritance"
 
     def lof_mechanism(self, gene: str, exclude_key: str = "") -> str | None:
         """Why loss of function is considered a disease mechanism for `gene`, or None.
@@ -223,20 +233,47 @@ def pm1(v: Variant, ctx: Context) -> Evidence | None:
 
 
 def pm2(v: Variant, ctx: Context) -> Evidence | None:
-    """Absent or extremely rare in gnomAD. Supporting strength per ClinGen SVI (2020)."""
+    """Absent or extremely rare in gnomAD. Supporting strength per ClinGen SVI (2020), with an inheritance-aware
+    cut-off scaled to gnomAD v4 (see config.Thresholds.pm2_af)."""
     if v.popmax_af is None:
         return Evidence("PM2", "Supporting", "absent from gnomAD")
-    if v.popmax_af < ctx.thresholds.pm2_af:
-        return Evidence("PM2", "Supporting", f"gnomAD popmax AF {v.popmax_af:.2e} < {ctx.thresholds.pm2_af}")
+    cutoff, basis = ctx.pm2_threshold(v.gene)
+    if v.popmax_af < cutoff:
+        return Evidence("PM2", "Supporting", f"gnomAD popmax AF {v.popmax_af:.2e} < {cutoff:g} ({basis})")
     return None
+
+
+def _inframe_indel(v: Variant) -> bool:
+    return _has(v, {"inframe_insertion", "inframe_deletion"}) and not _has(v, LOF_CONSEQUENCES)
+
+
+def _in_nonfunctional_repeat(v: Variant) -> bool:
+    """In-frame indel inside a tandem repeat, in a gene whose coding repeats are not a known disease mechanism."""
+    return _inframe_indel(v) and bool(v.repeat) and v.gene not in FUNCTIONAL_REPEAT_GENES
 
 
 def pm4(v: Variant, ctx: Context) -> Evidence | None:
-    """Protein length change from an in-frame indel or stop-loss (repeat regions not yet excluded)."""
-    if _has(v, INFRAME_CONSEQUENCES) and not _has(v, LOF_CONSEQUENCES):
-        kind = "/".join(sorted(set(v.consequence) & INFRAME_CONSEQUENCES))
-        return Evidence("PM4", "Moderate", f"protein length change ({kind})")
-    return None
+    """Protein length change from an in-frame indel outside a tandem repeat, or a stop-loss."""
+    if _has(v, LOF_CONSEQUENCES) or not _has(v, INFRAME_CONSEQUENCES):
+        return None
+    if _in_nonfunctional_repeat(v):
+        return None                                   # BP3 territory
+    kind = "/".join(sorted(set(v.consequence) & INFRAME_CONSEQUENCES))
+    note = ""
+    if _inframe_indel(v) and v.repeat:
+        note = f", in {v.repeat}: coding repeat expansions cause disease in {v.gene}"
+    elif _inframe_indel(v) and v.repeat == "":
+        note = ", not in a tandem repeat"
+    return Evidence("PM4", "Moderate", f"protein length change ({kind}{note})")
+
+
+def bp3(v: Variant, ctx: Context) -> Evidence | None:
+    """In-frame indel in a repetitive region without a known function (ACMG 2015). Repetitive = a perfect tandem
+    repeat in the reference; known function = the gene's coding repeats cause disease when expanded
+    (config.FUNCTIONAL_REPEAT_GENES)."""
+    if not _in_nonfunctional_repeat(v):
+        return None
+    return Evidence("BP3", "Supporting", f"in-frame indel in a tandem repeat {v.repeat}")
 
 
 SPLICE_BP4_CONSEQUENCES = {"intron_variant", "splice_region_variant"}
@@ -318,5 +355,5 @@ def bp7(v: Variant, ctx: Context) -> Evidence | None:
 
 
 ALL_RULES: list[Callable[[Variant, Context], Evidence | None]] = [
-    pvs1, ps1_pm5, pm1, pm2, pm4, pp3_bp4, ba1, bs1, bp7,
+    pvs1, ps1_pm5, pm1, pm2, pm4, pp3_bp4, ba1, bs1, bp3, bp7,
 ]

@@ -9,6 +9,8 @@ process ACMG_CLASSIFY {
     path loeuf
     path clinvar_index
     path hpo_dir
+    path fasta          // tandem-repeat check for PM4/BP3
+    path fai
 
     output:
     tuple val(meta), path("${meta.id}.acmg.json"), emit: json
@@ -25,6 +27,7 @@ process ACMG_CLASSIFY {
         --clinvar-index ${clinvar_index} \\
         --hpo-dir ${hpo_dir} \\
         --hpo-terms "${terms}" ${splice} \\
+        --fasta ${fasta} \\
         --out ${meta.id}.acmg.tsv \\
         --json ${meta.id}.acmg.json \\
         --candidates ${meta.id}.candidates.tsv

@@ -102,7 +102,7 @@ function renderShowcase() {
         <ol class="steps">
           <li><b>FASTQ:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK, GRCh38)</li>
           <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense, SpliceAI</li>
-          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 with the Bayesian points system; ClinVar expert-panel classifications reused</li>
+          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP3, BP7 with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
         </ol>
@@ -169,7 +169,7 @@ function renderNew() {
         <ol class="steps">
           <li><b>FASTQ only:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK best practices, GRCh38)</li>
           <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense${CONFIG.spliceai ? ", SpliceAI (rare variants, scored locally: adds minutes per exome-sized VCF)" : ""}</li>
-          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 combined with the Bayesian points system; ClinVar expert-panel classifications reused</li>
+          <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP3, BP7 combined with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
         </ol>

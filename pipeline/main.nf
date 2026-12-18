@@ -92,7 +92,8 @@ workflow {
                 ch_classify,
                 channel.value(file(params.loeuf, checkIfExists: true)),
                 channel.value(file(params.clinvar_index, checkIfExists: true)),
-                channel.value(file(params.hpo_dir, checkIfExists: true))
+                channel.value(file(params.hpo_dir, checkIfExists: true)),
+                ch_fasta, ch_fai
             )
             // gather each sample's classification + QC files (joined on the sample's meta map)
             ch_report_input = ACMG_CLASSIFY.out.json

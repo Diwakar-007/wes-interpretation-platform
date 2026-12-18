@@ -39,6 +39,8 @@ class Variant:
     am_score: float | None = None
     spliceai: float | None = None           # max SpliceAI delta score; None = not scored
     spliceai_note: str = ""                 # e.g. "donor loss 0.91 at +1 bp"
+    repeat: str | None = None               # in-frame indels: tandem repeat it lies in, e.g. "(GCC)x9";
+                                            # "" = checked, not in a repeat; None = not checked (no reference)
     clinvar_sig: str = ""
     clinvar_review: str = ""
     clinvar_disease: str = ""

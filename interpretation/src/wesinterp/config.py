@@ -23,7 +23,20 @@ class Thresholds:
     bs1_af: float = 0.01
     bs1_af_recessive: float = 0.02
     bs1_af_dominant: float = 0.001
-    pm2_af: float = 0.0001      # PM2_Supporting: absent, or extremely rare (ClinGen SVI 2020 downgrade)
+    # PM2_Supporting (ClinGen SVI 2020 downgrade): absent, or rarer than these popmax AFs.
+    # The SVI's 0.0001 was set on gnomAD v2 (~250k alleles); gnomAD v4 has ~6x more, so a variant at 0.0001 is
+    # seen in ~160 alleles and is no longer "extremely rare". Recessive genes keep 0.0001 (healthy carriers of
+    # pathogenic alleles are common enough to reach it); dominant, mixed and unknown use 0.00001. On the ClinVar
+    # validation set this raised benign sensitivity from 51% to 63% with unchanged pathogenic sensitivity.
+    pm2_af: float = 0.00001
+    pm2_af_recessive: float = 0.0001
+
+    # --- PM4 / BP3: in-frame indels in tandem repeats (ACMG 2015: PM4 only in non-repeat regions) ---
+    # A perfect tandem repeat of a 1-6 bp unit, >= 4 copies and >= 12 bp, overlapping the indel. In validation
+    # such indels were mostly benign (22 B/LB vs 2 P/LP for 1-3 bp units with >= 4 copies).
+    repeat_max_unit: int = 6
+    repeat_min_copies: int = 4
+    repeat_min_bp: int = 12
 
     # --- PP3 / BP4 from REVEL (Pejaver et al. 2022, AJHG 109:2163) ---
     revel_pp3_strong: float = 0.932
@@ -69,6 +82,15 @@ BA1_EXCEPTIONS = {
     ("BTD", "c.1330G>C"),       # p.Asp444His
 }
 
+
+# Genes whose coding tandem repeats have a known function: in-frame expansions of them cause disease (polyalanine:
+# PHOX2B congenital central hypoventilation, ARX, HOXD13, HOXA13, FOXL2, ZIC2, SOX3, RUNX2, PABPN1; polyglutamine:
+# HTT, ATXN1/2/3/7, CACNA1A, TBP, AR, ATN1). ACMG limits BP3 to repeats "without a known function", so in these
+# genes the repeat check is not applied: PM4 stays and BP3 is never given.
+FUNCTIONAL_REPEAT_GENES = frozenset({
+    "PHOX2B", "ARX", "HOXD13", "HOXA13", "FOXL2", "ZIC2", "SOX3", "RUNX2", "PABPN1",
+    "HTT", "ATXN1", "ATXN2", "ATXN3", "ATXN7", "CACNA1A", "TBP", "AR", "ATN1",
+})
 
 DEFAULT_THRESHOLDS = Thresholds()
 

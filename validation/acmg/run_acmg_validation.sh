@@ -50,7 +50,7 @@ conda activate wesapp
 wesinterp classify --vcf "$OUT/truth.vep.vcf.gz" \
   --loeuf "$ANN/gnomad/gnomad.v4.1.constraint_metrics.tsv" \
   --clinvar-index "$ANN/clinvar/clinvar_protein_index.tsv.gz" \
-  --hpo-dir "$ANN/hpo" "${SPLICE_ARGS[@]}" \
+  --hpo-dir "$ANN/hpo" "${SPLICE_ARGS[@]}" --fasta "$REF" \
   --out "$OUT/predictions.acmg.tsv"
 
 echo "== $(date) evaluate =="
