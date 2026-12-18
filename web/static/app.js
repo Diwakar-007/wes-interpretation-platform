@@ -169,6 +169,7 @@ function renderNew() {
         <ol class="steps">
           <li><b>FASTQ only:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK best practices, GRCh38)</li>
           <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense${CONFIG.spliceai ? ", SpliceAI (rare variants, scored locally: adds minutes per exome-sized VCF)" : ""}</li>
+          ${CONFIG.cnv ? `<li><b>CNVs (FASTQ only):</b> exon deletions/duplications with ExomeDepth against an Agilent SureSelect v5 reference panel, classified with the ACMG/ClinGen CNV standards; reported only if the sample's depth profile matches the panel (other capture kits fail this check)</li>` : ""}
           <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP3, BP7 combined with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
@@ -430,6 +431,14 @@ function summarize(data, job) {
     notes.push(`<b>${esc(variantName(v))}</b> is classified ${esc(v.classification.toLowerCase())} by a ${esc(v.classification_basis.replace(/^ClinVar /, "ClinVar "))}. The automated rules alone give ${esc(v.engine_classification.toLowerCase())}: the decisive evidence (functional studies, affected families) is not in a VCF.`);
   for (const v of disagree)
     notes.push(`ClinVar classifies <b>${esc(variantName(v))}</b> as <b>${esc(v.clinvar_sig.replaceAll("_", " "))}</b>. The automated rules call it ${esc(v.classification.toLowerCase())}: the decisive evidence for it (functional studies, affected families) is not in a VCF.`);
+  const cnvs = data.cnv && data.cnv.qc_passed ? data.cnv.calls : [];
+  const cnvPlp = cnvs.filter(c => PLP.includes(c.classification) && (!hasTerms || (c.phenotype_score ?? 0) >= MIN_PHENOTYPE));
+  if (cnvPlp.length)
+    notes.push(`<b>Copy-number variant${cnvPlp.length > 1 ? "s" : ""}:</b> ${cnvPlp.map(c => `${esc(c.type)} of ${c.genes.map(g => `<i>${esc(g.gene)}</i>`).join(", ")} (${esc(c.classification.toLowerCase())})`).join("; ")}. See the CNV tab; confirm with an orthogonal method (MLPA, qPCR, microarray).`);
+  const biallelic = cnvs.filter(c => c.flags.some(f => f.includes("biallelic")));
+  if (biallelic.length)
+    notes.push(`Biallelic CNV loss of a recessive gene: ${biallelic.map(c => c.genes.map(g => `<i>${esc(g.gene)}</i>`).join(", ")).join("; ")}. See the CNV tab.`);
+  if (data.cnv && !data.cnv.qc_passed) notes.push(`CNVs not reported: ${esc(data.cnv.qc_message)}.`);
   const flagged = data.variants.filter(v => PLP.includes(v.classification) && xHetInMale(v, job));
   if (flagged.length)
     notes.push(`QC: ${flagged.map(v => `<b>${esc(variantName(v))}</b>`).join(", ")} ${flagged.length > 1 ? "are" : "is a"} heterozygous chrX call${flagged.length > 1 ? "s" : ""} in a male, which is biologically implausible outside the pseudoautosomal regions. Likely mis-mapped reads; confirm before reporting.`);
@@ -441,6 +450,7 @@ function summarize(data, job) {
                               : "No phenotype provided and no P/LP variants" };
   }
   if (reportable.length) return { cls: "positive", head: "Positive: pathogenic / likely pathogenic variant(s) in phenotype-relevant gene(s)", genes: uniq(reportable), notes };
+  if (cnvPlp.length) return { cls: "positive", head: "Positive: pathogenic / likely pathogenic copy-number variant(s)", genes: uniq(cnvPlp.flatMap(c => c.genes.map(g => g.gene))), notes };
   if (vusInterest.length) return { cls: "vus", head: "Uncertain: variant(s) of uncertain significance in strongly phenotype-matched gene(s)", genes: uniq(vusInterest), notes };
   return { cls: "negative", head: "Negative: no reportable variants identified", genes: [], notes };
 }
@@ -461,6 +471,7 @@ function renderResults(job, data, headerHtml) {
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="cand" aria-selected="true">Candidate genes (${(data.candidates || []).length})</button>
       <button role="tab" data-tab="var" aria-selected="false">Variants (${data.variants.length})</button>
+      ${data.cnv ? `<button role="tab" data-tab="cnv" aria-selected="false">CNVs (${data.cnv.qc_passed ? data.cnv.calls.length : "QC failed"})</button>` : ""}
     </div>
     <div id="tab"></div>
     <p class="hint">Showing ${data.benign_hidden ? "non-benign coding/splice and candidate-gene" : "coding, splice and candidate-gene"} variants (${data.variants.length.toLocaleString()} of ${data.total_records.toLocaleString()} annotated records). The full table is in the TSV download.</p>`;
@@ -468,7 +479,9 @@ function renderResults(job, data, headerHtml) {
   const tab = $("#tab");
   const show = which => {
     view.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === which));
-    which === "cand" ? renderCandidates(tab, data) : renderVariantTable(tab, data);
+    if (which === "cand") renderCandidates(tab, data);
+    else if (which === "cnv") renderCnvs(tab, data);
+    else renderVariantTable(tab, data);
   };
   view.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
   show("cand");
@@ -494,6 +507,26 @@ function renderCandidates(el, data) {
       </tr>`;
     }).join("")}</tbody></table></div></div>`;
   el.querySelectorAll("a[data-v]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); openVariant(byKey.get(a.dataset.v), data); }));
+}
+
+function renderCnvs(el, data) {
+  const cnv = data.cnv;
+  if (!cnv.qc_passed) { el.innerHTML = `<div class="alert vus">CNVs not reported: ${esc(cnv.qc_message)}.</div>`; return; }
+  const hasTerms = (data.patient_terms || []).length > 0;
+  const head = `<p class="hint" style="margin-top:0">Exon-level read-depth calls (ExomeDepth), classified with the ACMG/ClinGen CNV standards using gene content and dosage sensitivity only: without a population CNV database, common benign CNVs stay "uncertain". QC: ${esc(cnv.qc_message)}. Confirm any CNV with MLPA, qPCR or a microarray.</p>`;
+  if (!cnv.calls.length) { el.innerHTML = head + `<div class="card empty">No CNVs called.</div>`; return; }
+  const loc = c => `${c.chrom}:${c.start.toLocaleString()}-${c.end.toLocaleString()}`;
+  el.innerHTML = head + `<div class="card" style="padding:0"><div class="table-wrap"><table>
+    <thead><tr><th>CNV</th><th>Genes</th><th>Copy number</th><th>Class</th>${hasTerms ? "<th>Phenotype</th>" : ""}<th>Evidence</th></tr></thead><tbody>
+    ${cnv.calls.map(c => `<tr>
+      <td><b>${esc(c.type)}</b><div class="mono" style="font-size:11px">${esc(loc(c))}</div><div class="muted" style="font-size:11px">${c.nexons} exon${c.nexons === 1 ? "" : "s"} · BF ${c.bf}</div></td>
+      <td>${c.genes.slice(0, 6).map(g => `<div><span class="gene">${esc(g.gene)}</span> <span class="muted" style="font-size:11px">${esc(g.exons)}</span></div>`).join("")}${c.genes.length > 6 ? `<div class="muted">+${c.genes.length - 6} more</div>` : ""}</td>
+      <td>${esc(c.copy_number)}<div class="muted" style="font-size:11px">ratio ${c.ratio}</div></td>
+      <td>${badge(c.classification)}<div class="muted" style="font-size:11px">${c.points} points</div></td>
+      ${hasTerms ? `<td>${c.phenotype_score != null ? Math.round(c.phenotype_score * 100) + "%" : "-"}</td>` : ""}
+      <td style="max-width:380px">${c.evidence.map(e => `<div><b>${esc(e.code)}</b> (${e.points}) ${esc(e.reason)}</div>`).join("") || `<span class="muted">No dosage evidence scored</span>`}
+        ${c.flags.map(f => `<div class="muted" style="font-size:11px">⚑ ${esc(f)}</div>`).join("")}</td>
+    </tr>`).join("")}</tbody></table></div></div>`;
 }
 
 function renderVariantTable(el, data) {

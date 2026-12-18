@@ -63,6 +63,26 @@ def select_findings(data: dict, max_other: int = 10, min_phenotype: float = 0.6)
     return {"primary": primary, "unrelated": unrelated, "carrier": carrier, "other": other}
 
 
+def select_cnvs(data: dict, min_phenotype: float = 0.6, max_rows: int = 15) -> dict | None:
+    """CNVs worth an analyst's attention: P/LP, recessive-gene flags (biallelic loss, second variant), and VUS
+    in phenotype-matched genes. The rest are only counted (most exome CNVs are common and benign)."""
+    cnv = data.get("cnv")
+    if cnv is None:
+        return None
+    has_terms = bool(data.get("patient_terms"))
+    shown, hidden = [], 0
+    for c in cnv.get("calls", []):
+        key = (c["classification"] in ("Pathogenic", "Likely pathogenic")
+               or any("biallelic" in f or "also carries" in f for f in c["flags"])
+               or (has_terms and (c.get("phenotype_score") or 0) >= min_phenotype))
+        if key and len(shown) < max_rows:
+            shown.append(c)
+        else:
+            hidden += 1
+    return {**cnv, "shown": shown, "hidden": hidden,
+            "reportable": [c for c in shown if c["classification"] in ("Pathogenic", "Likely pathogenic")]}
+
+
 def build_report(classification_json: str | Path, out_html: str | Path, out_pdf: str | Path | None = None,
                  sample_id: str = "SAMPLE", sex: str = "Not provided", indication: str = "",
                  sample_dir: str | Path | None = None, qc_sample: str | None = None) -> dict:
@@ -80,6 +100,7 @@ def build_report(classification_json: str | Path, out_html: str | Path, out_pdf:
         "patient_terms": data.get("patient_terms", []),
         "resources": {**data.get("resources", {}), "wesinterp": __version__},
         "findings": findings,
+        "cnv": select_cnvs(data),
         "n_variants": len(data["variants"]),
         "n_candidates": len(data.get("candidates", [])),
         "qc": read_qc(sample_dir, qc_sample or sample_id),

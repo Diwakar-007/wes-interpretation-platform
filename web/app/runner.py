@@ -186,6 +186,8 @@ def run_fastq_job(job: dict, progress: Progress) -> None:
     cmd = [C.NEXTFLOW, "run", C.PIPELINE_DIR / "main.nf", "-profile", "grch38,conda",
            "--input", sheet, "--intervals", bed, "--outdir", results,
            "-work-dir", C.NF_WORK_DIR, "-ansi-log", "false"]
+    if C.CNV:
+        cmd += ["--cnv_panel", C.CNV_PANEL, "--cnv_targets", C.CNV_TARGETS]
     progress("Starting Nextflow pipeline", 0.02)
     with open(log, "a") as fh:
         fh.write("\n$ " + " ".join(map(str, cmd)) + "\n")
@@ -207,6 +209,7 @@ def run_fastq_job(job: dict, progress: Progress) -> None:
     copies = {s / "interpretation" / f"{job['sample_id']}.acmg.json": out / "result.acmg.json",
               s / "interpretation" / f"{job['sample_id']}.acmg.tsv": out / "result.acmg.tsv",
               s / "interpretation" / f"{job['sample_id']}.candidates.tsv": out / "candidates.tsv",
+              s / "interpretation" / f"{job['sample_id']}.cnv_classified.tsv": out / "cnv.tsv",
               s / "report" / f"{job['sample_id']}.report.pdf": out / "report.pdf",
               s / "report" / f"{job['sample_id']}.report.html": out / "report.html",
               results / "multiqc" / "multiqc_report.html": out / "multiqc_report.html"}

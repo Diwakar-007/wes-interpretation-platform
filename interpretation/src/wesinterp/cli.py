@@ -86,6 +86,45 @@ def _find_sibling(explicit: str | None, anchor: str | None, *candidates: str) ->
     return None
 
 
+CNV_TSV_COLUMNS = ["chrom", "start", "end", "type", "nexons", "copy_number", "ratio", "bf", "genes", "points",
+                   "classification", "evidence", "flags", "phenotype_score"]
+
+
+def _classify_cnvs(args, ctx, dosage, snv_results, patient_terms, annotations, ontology) -> dict:
+    """Classify the ExomeDepth calls in --cnv; returns the JSON block (QC status + calls) and writes --cnv-out."""
+    from . import cnv as C
+    qc = C.read_qc(args.cnv_qc) if args.cnv_qc else []
+    passed, message = C.qc_status(qc)
+    results: list = []
+    if passed:
+        ts = load_clingen_dosage(dosage, "Triplosensitivity Score") if dosage else {}
+        models = C.load_gene_models(args.cnv_targets) if args.cnv_targets else None
+        results = [C.classify_cnv(c, hi=ctx.clingen_hi, ts=ts, loeuf=ctx.loeuf, gene_modes=ctx.gene_modes,
+                                  models=models, sex=args.sex or "") for c in C.read_calls(args.cnv)]
+        C.link_snvs(results, snv_results)
+        if annotations:
+            C.add_phenotypes(results, patient_terms, annotations, ontology)
+        results = C.sort_results(results)
+        counts = Counter(r.classification for r in results)
+        print(f"  CNVs: {len(results)} calls ({', '.join(f'{v} {k}' for k, v in counts.items()) or 'none'}); "
+              f"QC {message}", file=sys.stderr)
+    else:
+        print(f"  CNVs not reported: {message}", file=sys.stderr)
+    if args.cnv_out:
+        with open(args.cnv_out, "w", newline="") as fh:
+            w = csv.writer(fh, delimiter="\t")
+            w.writerow(CNV_TSV_COLUMNS)
+            for r in results:
+                c = r.call
+                w.writerow([c.chrom, c.start, c.end, c.type, c.nexons, r.copy_number, c.ratio, c.bf,
+                            ";".join(f"{h.gene}:{h.region}" for h in r.genes), r.points, r.classification,
+                            " | ".join(f"{code} ({p}): {why}" for code, p, why in r.evidence),
+                            " | ".join(r.flags), _fmt(r.phenotype_score)])
+    return {"qc_passed": passed, "qc_message": message, "qc": qc, "calls": [C.to_dict(r) for r in results],
+            "method": "ExomeDepth 1.1.16 read-depth calls on MANE Select coding exons; ACMG/ClinGen CNV "
+                      "standards (Riggs 2020) sections 2-3"}
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
     ontology = annotations = None
     if args.hpo_dir:
@@ -127,8 +166,10 @@ def cmd_classify(args: argparse.Namespace) -> int:
     candidates = []
     patient_terms: list[str] = []
     if annotations:
-        from .prioritize import prioritize
         patient_terms = _resolve_terms(args.hpo_terms or "", ontology)
+    cnv = _classify_cnvs(args, ctx, dosage, results, patient_terms, annotations, ontology) if args.cnv else None
+    if annotations:
+        from .prioritize import prioritize
         candidates = prioritize(results, patient_terms, annotations, ontology)
         if args.candidates:
             with open(args.candidates, "w", newline="") as fh:
@@ -176,6 +217,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
                                             "matched_name": ontology.name(m) if m else "", "ic": round(ic, 3)}
                                            for q, m, ic in c.matched_terms],
                 } for c in candidates],
+                **({"cnv": cnv} if cnv is not None else {}),
             }, fh, indent=1)
 
     counts = Counter(r.classification for r in results)
@@ -254,6 +296,11 @@ def main(argv: list[str] | None = None) -> int:
                                       "PP3/BP4 and SpliceAI-aware BP7)")
     c.add_argument("--fasta", help="GRCh38 reference FASTA (plain or bgzip, indexed): enables the tandem-repeat "
                                    "check for PM4/BP3")
+    c.add_argument("--cnv", help="ExomeDepth calls from cnv/exomedepth_call.R (enables CNV classification)")
+    c.add_argument("--cnv-qc", help="QC table from cnv/exomedepth_call.R (calls are not reported if it fails)")
+    c.add_argument("--cnv-targets", help="CNV target BED (gene models: in-frame fraction of intragenic deletions)")
+    c.add_argument("--cnv-out", help="output TSV of classified CNVs")
+    c.add_argument("--sex", default="", help="Male/Female: copy-number baseline on chrX")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")

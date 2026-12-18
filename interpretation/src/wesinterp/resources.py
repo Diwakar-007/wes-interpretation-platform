@@ -76,8 +76,9 @@ def load_clinvar_benign_missense(path: str | Path) -> dict[str, dict[int, set[st
     return index
 
 
-def load_clingen_dosage(path: str | Path) -> dict[str, str]:
-    """Gene -> ClinGen haploinsufficiency score from ClinGen_gene_curation_list_GRCh38.tsv.
+def load_clingen_dosage(path: str | Path, column: str = "Haploinsufficiency Score") -> dict[str, str]:
+    """Gene -> ClinGen haploinsufficiency score from ClinGen_gene_curation_list_GRCh38.tsv
+    (column="Triplosensitivity Score" for triplosensitivity).
 
     Scores: 3 sufficient evidence, 2 emerging, 1 little, 0 none, 30 autosomal recessive, 40 dosage unlikely."""
     scores: dict[str, str] = {}
@@ -90,7 +91,7 @@ def load_clingen_dosage(path: str | Path) -> dict[str, str]:
             if line.startswith("#") or header is None:
                 continue
             row = dict(zip(header, line.rstrip("\n").split("\t")))
-            score = row.get("Haploinsufficiency Score", "").strip()
+            score = row.get(column, "").strip()
             if score and score.lower() != "not yet evaluated":
                 scores[row["Gene Symbol"]] = score
     return scores

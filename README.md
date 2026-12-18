@@ -32,9 +32,10 @@ ranks first out of 104,762 variants), and a cystic fibrosis demo. Live upload ru
 
 ```
 FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► HaplotypeCaller (gVCF, scattered) ─► hard filters ─► VEP ─► SpliceAI
-                                                                                                         │   (rare variants)
-     HPO phenotypes ─► phenotype similarity (Resnik) ─┐                                                   ▼
-                                                      ├─► ACMG engine (Bayesian points) ─► ranked candidates ─► PDF report
+                                                   │                                                     │   (rare variants)
+                                                   └─► exon read counts ─► ExomeDepth CNV calls ──┐      ▼
+     HPO phenotypes ─► phenotype similarity (Resnik) ─┐                                           ▼
+                                                      ├─► ACMG engine (variants + CNVs) ─► ranked candidates ─► PDF report
                          annotated variants ──────────┘
 ```
 
@@ -42,7 +43,8 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 |---|---|
 | **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller, mosdepth + MultiQC QC |
 | **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint; SpliceAI scored locally for rare non-null variants (~1,700 per exome, ~25 min on CPU) |
-| **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 11 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system |
+| **CNVs** (`cnv/`) | ExomeDepth read-depth calls on MANE Select coding exons against a same-kit reference panel (GIAB Agilent v5 exomes); chrX against same-sex references; calls withheld when the sample does not match the panel (correlation < 0.97) |
+| **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 11 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system; CNVs scored with the ACMG/ClinGen CNV standards (Riggs 2020, sections 2–3) |
 | **Phenotype ranking** | HPO ontology parser; Resnik information-content similarity; inheritance- and zygosity-aware gene scores |
 | **Report** | Jinja2 + WeasyPrint PDF: primary findings, evidence tables, carrier findings, QC, methods, limitations |
 | **Web app** (`web/`) | FastAPI + SQLite job queue + background worker; vanilla-JS single-page UI (upload, HPO autocomplete, results, evidence drawer) |
@@ -65,6 +67,24 @@ for the analyst. The report says so. When ClinVar holds an **expert-panel or pra
 of the exact variant, it is reported instead, with the automated call shown next to it. This is how CFTR p.Phe508del is
 reported as pathogenic: its decisive evidence is functional and case-level, so the rules alone reach only VUS. The
 validation below measures the automated rules only.
+
+### CNV classification
+
+Exon-level CNVs are scored with the gene-content and dosage sections of the ACMG/ClinGen CNV standards (Riggs et al.
+2020). The strongest single gene counts, plus the number of genes:
+
+| Evidence | Points |
+|---|---|
+| Complete deletion of a ClinGen haploinsufficient gene (HI 3) / duplication of a triplosensitive gene (TS 3) | 1.00 |
+| HI 3 gene: 5′ deletion including the start codon, or intragenic out-of-frame deletion (PVS1) | 0.90 |
+| HI 3 gene: intragenic in-frame deletion (0.30 if < 10% of the protein), 3′ deletion (scored conservatively) | 0.45 |
+| HI 3 gene: last coding exon only | 0.30 |
+| Gene predicted haploinsufficient (LOEUF < 0.35), complete or LoF deletion | 0.15 |
+| Deletion of 25–34 / ≥ 35 genes; duplication of 35–49 / ≥ 50 genes | 0.45 / 0.90 |
+
+≥ 0.99 is pathogenic, 0.90–0.98 likely pathogenic, anything else VUS. There is no CNV population database here, so
+no CNV is called benign. Recessive genes are not dosage-scored: a homozygous (or male hemizygous) deletion of one, or a
+heterozygous deletion with a second variant in the same gene, is flagged for the analyst instead.
 
 ## Validation
 
@@ -158,7 +178,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 74 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 97 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
@@ -172,13 +192,16 @@ bash scripts/setup/06_setup_interpretation.sh   # wesapp env + ClinVar indexes
 bash scripts/setup/09_pvs1_resources.sh         # ClinGen dosage + ClinVar truncating-variant index
 bash scripts/setup/08_install_web.sh
 bash scripts/setup/10_spliceai.sh               # optional: 'spliceai' env; pipeline and web app use it when present
+bash scripts/setup/11_cnv.sh                    # optional: 'cnv' env (ExomeDepth) + coding-exon targets
+bash validation/cnv/01_panel.sh && bash validation/cnv/02_panel_counts.sh   # CNV reference panel (~28 GB download)
 
 # web app -> http://localhost:8000  (try "Run demo case")
 bash web/run_web.sh
 
 # command line: pipeline on an exome
 nextflow run pipeline/main.nf -profile grch38,conda \
-    --input samples.csv --intervals capture_targets.bed --outdir results/
+    --input samples.csv --intervals capture_targets.bed --outdir results/ \
+    --cnv_panel ~/ngs-data/annotation/cnv/panel_agilent_v5      # optional: CNVs (same capture kit only)
 
 # command line: classify an annotated VCF
 wesinterp classify --vcf sample.vep.vcf.gz --out sample.acmg.tsv --json sample.acmg.json \
@@ -193,10 +216,11 @@ Samplesheet columns: `sample,fastq_1,fastq_2,sex,indication,hpo_terms` (HPO term
 | Folder | Contents |
 |---|---|
 | `pipeline/` | Nextflow pipeline: modules, subworkflows, profiles (`test`, `test_grch38`, `grch38`, `conda`) |
-| `interpretation/` | `wesinterp` Python package: VCF reader, ACMG criteria and classifier, HPO, prioritisation, report |
+| `interpretation/` | `wesinterp` Python package: VCF reader, ACMG criteria and classifier, CNV classification, HPO, prioritisation, report |
+| `cnv/` | Exon targets from MANE (`make_targets.py`), ExomeDepth counting and calling (R) |
 | `web/` | FastAPI app, job queue, runner, static UI, API tests |
-| `validation/` | GIAB benchmark (`giab/`) and ClinVar ACMG validation (`acmg/`) |
-| `envs/` | Conda environments (`ngs`, `vep`, `wesapp`) |
+| `validation/` | GIAB benchmark (`giab/`), ClinVar ACMG validation (`acmg/`), CNV panel and validation (`cnv/`) |
+| `envs/` | Conda environments (`ngs`, `vep`, `wesapp`, `spliceai`, `cnv`) |
 | `scripts/setup/` | Installation and data download scripts |
 
 Data lives outside the repository in `~/ngs-data/` (references, annotation, runs, web jobs).
@@ -211,7 +235,10 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
 
 ## Limitations
 
-- No CNV or structural-variant calling, no mitochondrial or repeat-expansion analysis.
+- CNVs are exon-level read-depth calls: they need a reference panel of the same capture kit (only Agilent SureSelect v5 is
+  provided, from 3 GIAB exomes), miss balanced and non-coding events, and are less reliable for single exons. Without a
+  population CNV database, common benign CNVs are reported as VUS. VCF uploads cannot be analysed for CNVs.
+- No structural-variant, mitochondrial or repeat-expansion analysis.
 - SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.
 - SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
 - ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.

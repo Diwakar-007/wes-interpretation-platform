@@ -105,10 +105,17 @@
 <!-- ===================== RESULT SUMMARY ===================== -->
 {% set reportable = findings.primary | selectattr("tier", "equalto", "Reportable") | list %}
 {% set vus_interest = findings.primary | selectattr("tier", "equalto", "VUS of interest") | list %}
-{% if reportable %}
+{% set cnv_rep = cnv.reportable if cnv else [] %}
+{% if reportable or cnv_rep %}
 <div class="result positive">
+  {% if reportable %}
   <div class="headline">POSITIVE: {{ reportable | length }} pathogenic / likely pathogenic variant{{ "s" if reportable | length > 1 }} identified</div>
   In {{ reportable | map(attribute="candidate.gene") | unique | join(", ") }}, consistent with the reported phenotype and inheritance. See details below.
+  {% endif %}
+  {% if cnv_rep %}
+  <div class="headline">{{ "Also: " if reportable else "POSITIVE: " }}{{ cnv_rep | length }} pathogenic / likely pathogenic copy-number variant{{ "s" if cnv_rep | length > 1 }}</div>
+  {% for c in cnv_rep %}{{ c.type }} of {{ c.genes | map(attribute="gene") | join(", ") }}{{ "; " if not loop.last }}{% endfor %}. Requires orthogonal confirmation (see Copy-number variants).
+  {% endif %}
 </div>
 {% elif vus_interest %}
 <div class="result vus">
@@ -237,6 +244,40 @@
 </div>
 {% endif %}
 
+<!-- ===================== CNV ===================== -->
+{% if cnv %}
+<div class="keep">
+<h2>Copy-number variants</h2>
+{% if not cnv.qc_passed %}
+<div class="warn"><b>CNV calling not reported:</b> {{ cnv.qc_message }}.</div>
+{% else %}
+<p class="small muted">Exon-level deletions and duplications from read depth (ExomeDepth), classified with the ACMG/ClinGen CNV
+  standards (gene content and dosage sensitivity only). {{ cnv.calls | length }} call{{ "s" if cnv.calls | length != 1 }} in total;
+  {% if cnv.hidden %}{{ cnv.hidden }} uncertain call{{ "s" if cnv.hidden != 1 }} without a phenotype match or recessive-gene flag not listed{% else %}all listed{% endif %}.
+  All CNVs need orthogonal confirmation (MLPA, qPCR or microarray) before clinical use.</p>
+{% if cnv.shown %}
+<table>
+  <tr><th>CNV</th><th>Genes</th><th>Copy number</th><th>Classification</th><th>Evidence</th></tr>
+  {% for c in cnv.shown %}
+  <tr>
+    <td><b>{{ c.type | capitalize }}</b><br><span class="mono">{{ c.chrom }}:{{ "{:,}".format(c.start) }}-{{ "{:,}".format(c.end) }}</span><br>
+        <span class="muted small">{{ c.nexons }} exon{{ "s" if c.nexons != 1 }}, BF {{ c.bf }}</span></td>
+    <td>{% for g in c.genes[:6] %}<span class="gene">{{ g.gene }}</span> <span class="small muted">{{ g.exons }}</span><br>{% endfor %}
+        {% if c.genes | length > 6 %}<span class="small muted">+{{ c.genes | length - 6 }} more genes</span>{% endif %}</td>
+    <td>{{ c.copy_number }}<br><span class="muted small">ratio {{ c.ratio }}</span></td>
+    <td><span class="badge {{ class_css[c.classification] }}">{{ c.classification }}</span><br><span class="muted small">{{ c.points }} points</span></td>
+    <td class="small">{% for e in c.evidence %}{{ e.code }} ({{ e.points }}): {{ e.reason }}<br>{% else %}<span class="muted">No dosage evidence scored.</span><br>{% endfor %}
+        {% for f in c.flags %}<span class="muted">⚑ {{ f }}</span><br>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">No pathogenic, likely pathogenic or phenotype-matched copy-number variants.</p>
+{% endif %}
+{% endif %}
+</div>
+{% endif %}
+
 <!-- ===================== QC ===================== -->
 <h2>Sequencing quality</h2>
 {% if qc %}
@@ -275,6 +316,11 @@
   {{ thresholds.bs1_af_dominant * 100 }}% dominant, {{ thresholds.bs1_af_recessive * 100 }}% recessive, {{ thresholds.bs1_af * 100 }}% otherwise; ClinGen BA1 exception list honoured), BP7.
   Where ClinVar holds an expert-panel or practice-guideline (3–4 star) classification of the exact variant, that classification is
   reported and the automated call is shown alongside it.</p>
+  {% if cnv %}<p><b>Copy-number variants.</b> Read counts in MANE Select coding exons (±10 bp) were compared with a reference set
+  of same-kit exomes using ExomeDepth (beta-binomial model, hidden Markov model segmentation); chrX was compared only with
+  same-sex references. Calls were classified with the ACMG/ClinGen CNV standards (Riggs et al. 2020), sections 2–3: ClinGen
+  haploinsufficiency / triplosensitivity scores, PVS1-style frame analysis of intragenic deletions, gnomAD LOEUF and gene count.
+  Population frequency (section 4) is not assessed, so no CNV is classified as benign.</p>{% endif %}
   <p><b>Phenotype prioritisation.</b> Genes were ranked by Resnik semantic similarity between the patient's HPO terms and
   HPO gene annotations, combined with variant class and fit to the gene's Mendelian inheritance mode and the observed zygosity.</p>
   <p class="muted">Resources:
@@ -284,9 +330,14 @@
 <!-- ===================== LIMITATIONS ===================== -->
 <h2>Limitations</h2>
 <ul class="tight small">
-  <li>Exome sequencing does not reliably detect copy-number variants, structural variants, repeat expansions, deep intronic or regulatory variants, mosaicism, or variants in poorly covered or highly homologous regions.</li>
+  {% if cnv and cnv.qc_passed %}
+  <li>Copy-number variants are called from read depth over coding exons: single-exon events are less reliable, CNVs in poorly covered or segmentally duplicated regions, outside coding exons, balanced rearrangements and low-level mosaicism are missed, and common benign CNVs cannot be recognised without a population CNV database.</li>
+  <li>Exome sequencing does not reliably detect structural variants, repeat expansions, deep intronic or regulatory variants, mosaicism, or variants in poorly covered or highly homologous regions.</li>
+  {% else %}
+  <li>Exome sequencing does not reliably detect copy-number variants, structural variants, repeat expansions, deep intronic or regulatory variants, mosaicism, or variants in poorly covered or highly homologous regions.{% if not cnv %} Copy-number variants were not analysed.{% endif %}</li>
+  {% endif %}
   <li>Automated classification cannot apply criteria that require case-level data (de novo status, segregation, functional studies, case-control data). Results flagged as discordant with ClinVar require expert review.</li>
-  <li>Allele-frequency thresholds are generic or inheritance-based, not gene-specific (ClinGen VCEP) values. Splicing impact beyond canonical splice sites is not assessed.</li>
+  <li>Allele-frequency thresholds are generic or inheritance-based, not gene-specific (ClinGen VCEP) values. {% if resources.SpliceAI is defined %}Splicing impact beyond ±50 bp of a variant and deep intronic variants outside the capture are not assessed.{% else %}Splicing impact beyond canonical splice sites is not assessed.{% endif %}</li>
   <li>Phase of multiple heterozygous variants in the same gene is unknown without parental testing.</li>
   <li>Classifications reflect knowledge at the time of analysis and may change.</li>
 </ul>

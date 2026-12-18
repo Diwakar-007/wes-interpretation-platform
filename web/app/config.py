@@ -56,6 +56,16 @@ _SPLICEAI = os.environ.get("WES_SPLICEAI", "auto")
 SPLICEAI = _SPLICEAI == "1" or (_SPLICEAI == "auto" and (SPLICEAI_ENV / "bin" / "python").exists())
 SPLICEAI_WORKERS = int(os.environ.get("WES_SPLICEAI_WORKERS", "3"))
 
+# CNVs (FASTQ jobs only: they need read depth): ExomeDepth against a reference panel of the same capture kit.
+# WES_CNV=auto (default: on if the env and panel exist), 1 or 0. A sample from another kit fails the panel's
+# correlation QC and its CNV calls are not reported.
+CNV_ENV = CONDA / "envs" / "cnv"
+CNV_PANEL = _path("WES_CNV_PANEL", ANNOTATION / "cnv" / "panel_agilent_v5")
+CNV_TARGETS = ANNOTATION / "cnv" / "mane_cds_exons.bed"
+_CNV = os.environ.get("WES_CNV", "auto")
+CNV = _CNV == "1" or (_CNV == "auto" and (CNV_ENV / "bin" / "Rscript").exists()
+                      and (CNV_PANEL / "panel.tsv").exists() and CNV_TARGETS.exists())
+
 # ---------------------------------------------------------------- public (hosted) mode
 # WES_PUBLIC=1 turns the app into a shared demo server: VCF uploads only, size limits, a
 # private per-browser job list, a cached demo result and automatic deletion of old jobs.

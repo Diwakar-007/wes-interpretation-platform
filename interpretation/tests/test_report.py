@@ -75,3 +75,36 @@ def test_build_report_html(tmp_path):
     html = (tmp_path / "r.html").read_text()
     assert "POSITIVE" in html and "DOM" in html and "Carrier findings" in html and "Seizure" in html
     assert ctx["sample_id"] == "S1"
+    assert "Copy-number variants were not analysed" in html and "<h2>Copy-number variants</h2>" not in html
+
+
+def _cnv(cls, pheno, flags=(), gene="HIG"):
+    return {"key": f"chr2:1-9:{gene}", "chrom": "chr2", "start": 1000, "end": 9000, "type": "deletion", "nexons": 3,
+            "size_bp": 8001, "bf": 20.1, "ratio": 0.5, "copy_number": "1 (expected 2)",
+            "genes": [{"gene": gene, "transcript": "ENST1", "region": "complete", "exons": "all 3 coding exons",
+                       "n_exons": 3, "cds_bp": 300, "in_frame": None}],
+            "evidence": [{"code": "2A", "points": 1.0, "reason": "complete deletion"}] if cls == "Pathogenic" else [],
+            "points": 1.0 if cls == "Pathogenic" else 0, "classification": cls, "flags": list(flags),
+            "phenotype_score": pheno, "matched_genes": [gene]}
+
+
+def test_cnv_section(tmp_path):
+    data = _data()
+    data["variants"] = [v for v in data["variants"] if v["gene"] != "DOM"]       # no SNV finding
+    data["candidates"] = [c for c in data["candidates"] if c["gene"] != "DOM"]
+    data["cnv"] = {"qc_passed": True, "qc_message": "ok", "qc": [], "method": "",
+                   "calls": [_cnv("Pathogenic", 0.9), _cnv("Uncertain significance", 0.1, gene="COMMON"),
+                             _cnv("Uncertain significance", 0.1, ["homozygous deletion of RG: biallelic loss"], "RG")]}
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(data))
+    ctx = build_report(path, tmp_path / "r.html")
+    html = (tmp_path / "r.html").read_text()
+    assert [c["genes"][0]["gene"] for c in ctx["cnv"]["shown"]] == ["HIG", "RG"] and ctx["cnv"]["hidden"] == 1
+    assert "POSITIVE: 1 pathogenic / likely pathogenic copy-number variant" in html and "biallelic loss" in html
+    assert "COMMON" not in html
+
+    data["cnv"] = {"qc_passed": False, "qc_message": "reference correlation below 0.97", "qc": [], "calls": []}
+    path.write_text(json.dumps(data))
+    build_report(path, tmp_path / "r.html")
+    html = (tmp_path / "r.html").read_text()
+    assert "CNV calling not reported" in html and "POSITIVE" not in html

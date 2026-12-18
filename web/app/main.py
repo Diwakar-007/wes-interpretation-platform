@@ -173,7 +173,7 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
                 "max_vcf_mb": C.MAX_VCF_MB if public else None,
                 "max_variants": C.MAX_VARIANTS if public else None,
                 "job_ttl_hours": C.JOB_TTL_HOURS if public else None,
-                "annotation_note": C.ANNOTATION_NOTE, "spliceai": C.SPLICEAI}
+                "annotation_note": C.ANNOTATION_NOTE, "spliceai": C.SPLICEAI, "cnv": C.CNV and not public}
 
     @app.get("/api/hpo/search")
     def hpo_search(q: str, limit: int = 12):

@@ -1,0 +1,12 @@
+# Exome CNV calling with ExomeDepth (Plagnol et al. 2012, Bioinformatics 28:2747).
+# Create with: bash scripts/setup/11_cnv.sh
+name: cnv
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.3
+  - r-exomedepth            # CRAN package
+  - bioconductor-rsamtools
+  - bioconductor-genomicranges
+  - r-optparse
