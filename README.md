@@ -56,9 +56,9 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | PM1 | Hotspot: ClinVar P/LP missense at ≥ 4 other residues within ±5 amino acids, and no benign missense in that window |
 | PM2_Supporting | Absent or popmax AF < 0.01% in gnomAD (ClinGen SVI 2020) |
 | PM4 | In-frame indel or stop-loss |
-| PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) |
+| PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) for missense; **SpliceAI** (Walker 2023): ≥ 0.2 → PP3_Supporting, ≤ 0.1 → BP4_Supporting for intronic and splice-region variants, except donor +3..+6 and the polypyrimidine tract. Missense BP4 also needs SpliceAI ≤ 0.1 |
 | BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
-| BP7 | Synonymous outside the splice region |
+| BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
 
 Criteria that need case-level or literature data (PS2/PM6 de novo, PS3/BS3 functional, PS4, PP1 segregation) are left
 for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
@@ -76,13 +76,13 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,527** | 3,304 | 14 |
-| **VUS** (4,083) | 347 | 3,521 | 215 |
-| **B/LB** (5,744) | 8 | 2,991 | **2,745** |
+| **P/LP** (12,845) | **9,535** | 3,303 | 7 |
+| **VUS** (4,083) | 349 | 3,515 | 219 |
+| **B/LB** (5,744) | 8 | 2,787 | **2,949** |
 
-- **Precision for P/LP: 96.4%** (98.7% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel agrees.
-- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.3% for missense.
-- **Serious errors are rare:** 14 pathogenic variants were called benign and 8 benign variants were called pathogenic, out of 18,589.
+- **Precision for P/LP: 96.4%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel agrees.
+- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.5% for missense.
+- **Serious errors are rare:** 7 pathogenic variants were called benign and 8 benign variants were called pathogenic, out of 18,589.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
 Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
@@ -109,6 +109,14 @@ another 1–2 points of sensitivity but added two more benign→pathogenic error
 variants stay hard for any annotation-only tool: their strongest evidence (functional assays, segregation, case
 counts) isn't in the VCF.
 
+**Splicing.** SpliceAI scores (17,862 rare variants, computed locally on CPU with a batched scorer that matches the
+official CLI) raised benign→B/LB from 47.8% to **51.3%** (2★ sample: 54.8% to 58.3%), mostly on intronic variants
+(75.6% to 91.4%). Requiring SpliceAI ≤ 0.1 before REVEL can give BP4 cut missense pathogenic→benign errors from 12
+to 5. The first version also gave BP4 at near-splice positions, which doubled splice-region benign sensitivity but
+called 5 expert-panel pathogenic variants benign, among them GAA c.-32-13T>G (the commonest adult Pompe allele) and
+RPE65 c.11+5G>A. SpliceAI is known to under-call these positions, so a low score there no longer counts as BP4. The
+remaining SpliceAI misses are deep-intronic pseudoexon variants (e.g. VPS13B c.4224+655C>T), a known blind spot.
+
 ### Variant calling vs GIAB HG002
 
 [`validation/giab/`](validation/giab/): the HG002 exome (Agilent SureSelect v5, HiSeq 2×125 bp, downsampled to 30 M read
@@ -133,7 +141,7 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
 ### Tests
 
-The CI runs on every push: 62 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 70 tests for the ACMG engine, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
@@ -186,7 +194,8 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
 ## Limitations
 
 - No CNV or structural-variant calling, no mitochondrial or repeat-expansion analysis.
-- No splicing predictor yet (e.g. SpliceAI), so non-canonical splice variants get no PP3.
+- SpliceAI runs on CPU (about 4 hours for 18,000 variants) and is not yet wired into the pipeline or web runner; without it, non-canonical splice variants get no PP3.
+- SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
 - ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.
 - Singleton analysis only (no trio de novo or segregation evidence).
 

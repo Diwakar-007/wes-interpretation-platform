@@ -239,8 +239,11 @@ def pm4(v: Variant, ctx: Context) -> Evidence | None:
     return None
 
 
-SPLICE_BP4_CONSEQUENCES = {"intron_variant", "splice_region_variant", "splice_donor_5th_base_variant",
-                           "splice_donor_region_variant", "splice_polypyrimidine_tract_variant"}
+SPLICE_BP4_CONSEQUENCES = {"intron_variant", "splice_region_variant"}
+# Near-splice positions (donor +3..+6, acceptor polypyrimidine tract) where SpliceAI under-calls known pathogenic
+# variants (e.g. GAA c.-32-13T>G, RPE65 c.11+5G>A in validation): a low score alone is not taken as BP4 there.
+SPLICE_BP4_GUARDED = {"splice_donor_5th_base_variant", "splice_donor_region_variant",
+                      "splice_polypyrimidine_tract_variant"}
 
 
 def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
@@ -249,8 +252,9 @@ def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
       - missense: REVEL PP3 if met, else SpliceAI >= 0.2 -> PP3_Supporting. REVEL BP4 only when SpliceAI
         (if scored) also predicts no splicing impact (<= 0.1).
       - other non-null variants: SpliceAI >= 0.2 -> PP3_Supporting; <= 0.1 -> BP4_Supporting for intronic and
-        non-canonical splice-region variants (synonymous variants use BP7 instead; UTR variants can act through
-        other mechanisms, so no BP4).
+        non-canonical splice-region variants, except at near-splice positions (donor +3..+6, polypyrimidine
+        tract) where SpliceAI misses known pathogenic variants (synonymous variants use BP7 instead; UTR
+        variants can act through other mechanisms, so no BP4).
     """
     t, sp = ctx.thresholds, v.spliceai
     splice_pp3 = sp is not None and sp >= t.spliceai_pp3 and not _has(v, LOF_CONSEQUENCES)
@@ -274,7 +278,8 @@ def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
     if splice_pp3:
         return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3}")
     if (sp is not None and sp <= t.spliceai_bp4 and _has(v, SPLICE_BP4_CONSEQUENCES)
-            and not _has(v, LOF_CONSEQUENCES | {"synonymous_variant", "missense_variant"} | INFRAME_CONSEQUENCES)):
+            and not _has(v, LOF_CONSEQUENCES | {"synonymous_variant", "missense_variant"} | INFRAME_CONSEQUENCES
+                         | SPLICE_BP4_GUARDED)):
         return Evidence("BP4", "Supporting", f"SpliceAI {sp:.2f} <= {t.spliceai_bp4}: no splicing impact predicted")
     return None
 

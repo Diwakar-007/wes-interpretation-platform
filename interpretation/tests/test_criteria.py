@@ -222,6 +222,18 @@ def test_spliceai_bp4_for_intronic_low_score(ctx):
     assert c.pp3_bp4(v, ctx).label == "BP4"
 
 
+def test_spliceai_no_bp4_at_near_splice_positions(ctx):
+    for csq in (["splice_donor_5th_base_variant", "intron_variant"],
+                ["splice_polypyrimidine_tract_variant", "splice_region_variant", "intron_variant"]):
+        assert c.pp3_bp4(make_variant(consequence=csq, hgvsp="", spliceai=0.03), ctx) is None
+    # a high score still gives PP3 there
+    v = make_variant(consequence=["splice_donor_5th_base_variant", "intron_variant"], hgvsp="", spliceai=0.5)
+    assert c.pp3_bp4(v, ctx).label == "PP3"
+    # plain splice_region (e.g. +7/+8) keeps BP4
+    v = make_variant(consequence=["splice_region_variant", "intron_variant"], hgvsp="", spliceai=0.03)
+    assert c.pp3_bp4(v, ctx).label == "BP4"
+
+
 def test_spliceai_no_bp4_for_utr_or_unscored(ctx):
     assert c.pp3_bp4(make_variant(consequence=["5_prime_UTR_variant"], hgvsp="", spliceai=0.0), ctx) is None
     assert c.pp3_bp4(make_variant(consequence=["intron_variant"], hgvsp=""), ctx) is None
