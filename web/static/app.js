@@ -101,7 +101,7 @@ function renderShowcase() {
         <h2>What happens</h2>
         <ol class="steps">
           <li><b>FASTQ:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK, GRCh38)</li>
-          <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense</li>
+          <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense, SpliceAI</li>
           <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
@@ -168,7 +168,7 @@ function renderNew() {
         <h2>What happens</h2>
         <ol class="steps">
           <li><b>FASTQ only:</b> fastp → BWA-MEM → MarkDuplicates → BQSR → HaplotypeCaller → hard filters (GATK best practices, GRCh38)</li>
-          <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense</li>
+          <li><b>Annotation:</b> Ensembl VEP 116, MANE transcripts, gnomAD v4.1, ClinVar, REVEL, AlphaMissense${CONFIG.spliceai ? ", SpliceAI (rare variants, scored locally: adds minutes per exome-sized VCF)" : ""}</li>
           <li><b>ACMG/AMP:</b> PVS1, PS1, PM1, PM5, PM2, PM4, PP3/BP4, BA1, BS1, BP7 combined with the Bayesian points system; ClinVar expert-panel classifications reused</li>
           <li><b>Ranking:</b> HPO semantic similarity × variant class × inheritance/zygosity fit</li>
           <li><b>Report:</b> PDF with evidence, QC, methods and limitations</li>
@@ -584,6 +584,7 @@ function openVariant(v, data) {
       <dt>dbSNP</dt><dd>${v.rsid ? v.rsid.split("&").map(r => `<a href="https://www.ncbi.nlm.nih.gov/snp/${encodeURIComponent(r)}" target="_blank" rel="noopener">${esc(r)}</a>`).join(", ") : "-"}</dd>
       <dt>gnomAD popmax AF</dt><dd>${fmtAF(v.popmax_af)}</dd>
       <dt>REVEL / AlphaMissense</dt><dd>${v.revel ?? "-"} / ${esc((v.am_class || "-").replaceAll("_", " "))}</dd>
+      ${v.spliceai != null ? `<dt>SpliceAI</dt><dd>${esc(v.spliceai_note || String(v.spliceai))}</dd>` : ""}
       <dt>ClinVar</dt><dd>${esc((v.clinvar_sig || "not reported").replaceAll("_", " "))} ${v.clinvar_review ? `<span class="muted">(${esc(v.clinvar_review.replaceAll("_", " ").replaceAll("&", ""))})</span>` : ""}
         ${diseaseList(v.clinvar_disease)}</dd>
       ${cand ? `<dt>Gene inheritance</dt><dd>${esc((cand.inheritance || []).join("/") || "unknown")} · ${esc(cand.inheritance_fit)}</dd>

@@ -31,8 +31,8 @@ ranks first out of 104,762 variants), and a cystic fibrosis demo. Live upload ru
 ## What it does
 
 ```
-FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► HaplotypeCaller (gVCF, scattered) ─► hard filters ─► VEP
-                                                                                                         │
+FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► HaplotypeCaller (gVCF, scattered) ─► hard filters ─► VEP ─► SpliceAI
+                                                                                                         │   (rare variants)
      HPO phenotypes ─► phenotype similarity (Resnik) ─┐                                                   ▼
                                                       ├─► ACMG engine (Bayesian points) ─► ranked candidates ─► PDF report
                          annotated variants ──────────┘
@@ -41,7 +41,7 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | Layer | Implementation |
 |---|---|
 | **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller, mosdepth + MultiQC QC |
-| **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint |
+| **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint; SpliceAI scored locally for rare non-null variants (~1,700 per exome, ~25 min on CPU) |
 | **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 10 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system |
 | **Phenotype ranking** | HPO ontology parser; Resnik information-content similarity; inheritance- and zygosity-aware gene scores |
 | **Report** | Jinja2 + WeasyPrint PDF: primary findings, evidence tables, carrier findings, QC, methods, limitations |
@@ -154,6 +154,7 @@ bash scripts/setup/05_download_annotation.sh    # VEP cache, ClinVar, REVEL, Alp
 bash scripts/setup/06_setup_interpretation.sh   # wesapp env + ClinVar indexes
 bash scripts/setup/09_pvs1_resources.sh         # ClinGen dosage + ClinVar truncating-variant index
 bash scripts/setup/08_install_web.sh
+bash scripts/setup/10_spliceai.sh               # optional: 'spliceai' env; pipeline and web app use it when present
 
 # web app -> http://localhost:8000  (try "Run demo case")
 bash web/run_web.sh
@@ -194,7 +195,7 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
 ## Limitations
 
 - No CNV or structural-variant calling, no mitochondrial or repeat-expansion analysis.
-- SpliceAI runs on CPU (about 4 hours for 18,000 variants) and is not yet wired into the pipeline or web runner; without it, non-canonical splice variants get no PP3.
+- SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.
 - SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
 - ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.
 - Singleton analysis only (no trio de novo or segregation evidence).

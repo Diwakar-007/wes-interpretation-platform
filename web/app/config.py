@@ -34,6 +34,8 @@ CONDA = _path("WES_CONDA", HOME / "miniforge3")
 VEP_ENV = CONDA / "envs" / "vep"
 APP_ENV = CONDA / "envs" / "wesapp"
 NGS_ENV = CONDA / "envs" / "ngs"
+SPLICEAI_ENV = CONDA / "envs" / "spliceai"
+SPLICEAI_SCRIPT = REPO / "scripts" / "run_spliceai.sh"
 NEXTFLOW = HOME / ".local" / "bin" / "nextflow"
 PIPELINE_DIR = REPO / "pipeline"
 NF_WORK_DIR = DATA / "work"
@@ -48,6 +50,11 @@ DEMO = {
 }
 
 VEP_FORKS = int(os.environ.get("WES_VEP_FORKS", "4"))
+
+# SpliceAI (CPU, ~75 variants/min with 3 workers): WES_SPLICEAI=auto (default: on if the env exists), 1 or 0
+_SPLICEAI = os.environ.get("WES_SPLICEAI", "auto")
+SPLICEAI = _SPLICEAI == "1" or (_SPLICEAI == "auto" and (SPLICEAI_ENV / "bin" / "python").exists())
+SPLICEAI_WORKERS = int(os.environ.get("WES_SPLICEAI_WORKERS", "3"))
 
 # ---------------------------------------------------------------- public (hosted) mode
 # WES_PUBLIC=1 turns the app into a shared demo server: VCF uploads only, size limits, a

@@ -5,7 +5,7 @@ process ACMG_CLASSIFY {
     publishDir path: { "${params.outdir}/${meta.id}/interpretation" }, mode: 'copy'
 
     input:
-    tuple val(meta), path(vcf), path(tbi)
+    tuple val(meta), path(vcf), path(tbi), path(spliceai)   // spliceai: assets/NO_SPLICEAI when not run
     path loeuf
     path clinvar_index
     path hpo_dir
@@ -17,13 +17,14 @@ process ACMG_CLASSIFY {
 
     script:
     def terms = meta.hpo_terms ?: (params.hpo_terms ?: '')
+    def splice = spliceai.name == 'NO_SPLICEAI' ? '' : "--spliceai ${spliceai}"
     """
     wesinterp classify \\
         --vcf ${vcf} \\
         --loeuf ${loeuf} \\
         --clinvar-index ${clinvar_index} \\
         --hpo-dir ${hpo_dir} \\
-        --hpo-terms "${terms}" \\
+        --hpo-terms "${terms}" ${splice} \\
         --out ${meta.id}.acmg.tsv \\
         --json ${meta.id}.acmg.json \\
         --candidates ${meta.id}.candidates.tsv

@@ -54,6 +54,8 @@ def _resource_versions(args: argparse.Namespace) -> dict[str, str]:
         vfile = folder / "VERSION.txt"
         if vfile.exists():
             versions[name] = vfile.read_text().split("=", 1)[-1].split(":", 1)[-1].strip()
+    if getattr(args, "spliceai", None):
+        versions["SpliceAI"] = "1.3.1 (scored locally, rare non-null variants)"
     return versions
 
 

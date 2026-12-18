@@ -28,6 +28,7 @@ NF_STEPS = [
     ("MARKDUPLICATES", "Marking duplicates", 0.40), ("BQSR", "Recalibrating base qualities", 0.48),
     ("HAPLOTYPECALLER", "Calling variants (HaplotypeCaller)", 0.58), ("GENOTYPE_GVCFS", "Genotyping", 0.70),
     ("HARD_FILTER", "Filtering variants", 0.74), ("VEP_ANNOTATE", "Annotating variants (VEP)", 0.78),
+    ("SPLICEAI", "Splicing predictions (SpliceAI)", 0.82),
     ("ACMG_CLASSIFY", "ACMG classification", 0.90), ("REPORT", "Generating report", 0.96),
 ]
 
@@ -36,19 +37,21 @@ def job_dir(job_id: str) -> Path:
     return C.JOBS_DIR / job_id
 
 
-def _env(conda_env: Path | None) -> dict:
+def _env(conda_env: Path | None, extra: dict | None = None) -> dict:
     env = os.environ.copy()
     if conda_env:
         env["PATH"] = f"{conda_env / 'bin'}:{env['PATH']}"
+    env.update(extra or {})
     return env
 
 
-def _run(cmd: list[str], log: Path, conda_env: Path | None = None, cwd: Path | None = None) -> None:
+def _run(cmd: list[str], log: Path, conda_env: Path | None = None, cwd: Path | None = None,
+         extra_env: dict | None = None) -> None:
     with open(log, "a") as fh:
         fh.write("\n$ " + " ".join(str(c) for c in cmd) + "\n")
         fh.flush()
         result = subprocess.run([str(c) for c in cmd], stdout=fh, stderr=subprocess.STDOUT,
-                                env=_env(conda_env), cwd=cwd)
+                                env=_env(conda_env, extra_env), cwd=cwd)
     if result.returncode != 0:
         raise RuntimeError(f"{Path(str(cmd[0])).name} failed (exit code {result.returncode}). See the job log.")
 
@@ -110,13 +113,25 @@ def vep_command(vcf_in: Path, vcf_out: Path, stats: Path) -> list:
     ]
 
 
+def run_spliceai(vep_vcf: Path, work: Path, log: Path) -> Path:
+    """Score the SpliceAI candidates of a VEP VCF (scripts/run_spliceai.sh); returns the scores VCF."""
+    env = {"SPLICEAI_WORKERS": str(C.SPLICEAI_WORKERS), "SPLICEAI_THREADS": "2",
+           "WES_FASTA": str(C.FASTA), "WES_CONDA": str(C.CONDA)}
+    _run(["bash", C.SPLICEAI_SCRIPT, vep_vcf, work / "spliceai"], log, extra_env=env)
+    return work / "spliceai" / "spliceai.vcf.gz"
+
+
 def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress: Progress,
-                        sample_dir: Path | None = None, qc_sample: str | None = None) -> None:
+                        sample_dir: Path | None = None, qc_sample: str | None = None,
+                        spliceai: Path | None = None) -> None:
     progress("ACMG classification and gene ranking", 0.85)
-    _run(["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
-          "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
-          "--out", out / "result.acmg.tsv", "--json", out / "result.acmg.json",
-          "--candidates", out / "candidates.tsv"], log, C.APP_ENV)
+    cmd = ["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
+           "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
+           "--out", out / "result.acmg.tsv", "--json", out / "result.acmg.json",
+           "--candidates", out / "candidates.tsv"]
+    if spliceai:
+        cmd += ["--spliceai", spliceai]
+    _run(cmd, log, C.APP_ENV)
     progress("Generating report", 0.95)
     cmd = ["wesinterp", "report", "--json", out / "result.acmg.json",
            "--out-html", out / "report.html", "--out-pdf", out / "report.pdf",
@@ -145,7 +160,12 @@ def run_vcf_job(job: dict, progress: Progress) -> None:
     progress("Annotating variants (VEP)", 0.15)
     _run(vep_command(work / "input.norm.vcf.gz", work / "vep.vcf.gz", out / "vep_summary.html"), log, C.VEP_ENV)
 
-    classify_and_report(job, work / "vep.vcf.gz", out, log, progress)
+    spliceai = None
+    if C.SPLICEAI:
+        progress("Splicing predictions (SpliceAI, rare variants only)", 0.40)
+        spliceai = run_spliceai(work / "vep.vcf.gz", work, log)
+
+    classify_and_report(job, work / "vep.vcf.gz", out, log, progress, spliceai=spliceai)
 
 
 # ------------------------------------------------------------------ FASTQ mode

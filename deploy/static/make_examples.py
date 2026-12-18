@@ -28,6 +28,16 @@ from app import config as C  # noqa: E402
 from app.runner import classify_and_report, job_dir, run_vcf_job, vep_command  # noqa: E402
 
 RUN = C.DATA / "runs" / "giab_hg002" / "HG002"
+# SpliceAI scores written by the pipeline's SPLICEAI step. The spiked SCN1A variant is a nonsense variant, which is
+# not a SpliceAI candidate, so the HG002 scores cover the spiked case too.
+SPLICEAI = RUN / "vcf" / "HG002.spliceai.vcf.gz"
+
+
+def hg002_spliceai() -> Path | None:
+    if SPLICEAI.exists():
+        return SPLICEAI
+    print(f"  note: {SPLICEAI} not found; classifying without SpliceAI", flush=True)
+    return None
 BCFTOOLS = C.VEP_ENV / "bin" / "bcftools"
 GIAB_NOTE = "Real GIAB HG002 (NA24385) exome processed by this pipeline from FASTQ."
 
@@ -79,7 +89,8 @@ def build_demo() -> None:
 def build_hg002() -> None:
     job, t0 = JOBS["hg002"], time.time()
     _, o, log = fresh(job)
-    classify_and_report(job, RUN / "vcf" / "HG002.vep.vcf.gz", o, log, progress, sample_dir=RUN)
+    classify_and_report(job, RUN / "vcf" / "HG002.vep.vcf.gz", o, log, progress, sample_dir=RUN,
+                        spliceai=hg002_spliceai())
     write_job(job, t0)
 
 
@@ -101,7 +112,8 @@ def build_spiked() -> None:
         fh.write(out([BCFTOOLS, "view", "-H", work / "spike.vep.vcf.gz"]))
     subprocess.run([str(BCFTOOLS), "sort", "-Oz", "-o", str(work / "merged.vep.vcf.gz"), str(merged)], check=True)
     merged.unlink()
-    classify_and_report(job, work / "merged.vep.vcf.gz", o, log, progress, sample_dir=RUN, qc_sample="HG002")
+    classify_and_report(job, work / "merged.vep.vcf.gz", o, log, progress, sample_dir=RUN, qc_sample="HG002",
+                        spliceai=hg002_spliceai())
     write_job(job, t0)
 
 

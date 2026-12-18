@@ -5,6 +5,7 @@
  *   PREPROCESS        : FastQC, fastp, bwa mem, MarkDuplicates, BQSR
  *   CALL_VARIANTS     : HaplotypeCaller (gVCF, scattered) -> GenotypeGVCFs -> hard filters -> bcftools norm
  *   VEP_ANNOTATE      : Ensembl VEP + ClinVar + AlphaMissense + REVEL (only if --vep_cache is set)
+ *   SPLICEAI          : SpliceAI for rare non-null variants (--spliceai auto|true|false; auto = if the env exists)
  *   ACMG_CLASSIFY     : ACMG classification + HPO-based gene ranking (only if --hpo_dir is set)
  *   REPORT            : HTML + PDF report per sample
  *   QC                : mosdepth coverage + MultiQC report
@@ -12,6 +13,7 @@
 
 include { PREPARE_INTERVALS } from './modules/prepare_intervals'
 include { VEP_ANNOTATE      } from './modules/vep'
+include { SPLICEAI          } from './modules/spliceai'
 include { ACMG_CLASSIFY     } from './modules/acmg_classify'
 include { REPORT            } from './modules/report'
 include { MOSDEPTH          } from './modules/mosdepth'
@@ -76,8 +78,18 @@ workflow {
         ch_qc = ch_qc.mix(VEP_ANNOTATE.out.report)
 
         if (params.hpo_dir) {
+            def use_spliceai = params.spliceai.toString() == 'true' ||
+                (params.spliceai.toString() == 'auto' && file("${params.conda_dir}/envs/spliceai/bin/python").exists())
+            def ch_classify
+            if (use_spliceai) {
+                SPLICEAI(VEP_ANNOTATE.out.vcf, channel.value(file("${projectDir}/../scripts", checkIfExists: true)))
+                ch_classify = VEP_ANNOTATE.out.vcf.join(SPLICEAI.out.vcf)
+            } else {
+                def no_splice = file("${projectDir}/assets/NO_SPLICEAI", checkIfExists: true)
+                ch_classify = VEP_ANNOTATE.out.vcf.map { meta, vcf, tbi -> tuple(meta, vcf, tbi, no_splice) }
+            }
             ACMG_CLASSIFY(
-                VEP_ANNOTATE.out.vcf,
+                ch_classify,
                 channel.value(file(params.loeuf, checkIfExists: true)),
                 channel.value(file(params.clinvar_index, checkIfExists: true)),
                 channel.value(file(params.hpo_dir, checkIfExists: true))

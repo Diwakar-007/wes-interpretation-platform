@@ -22,6 +22,10 @@ OUT=$(realpath "$OUT")
   "$CONDA/envs/wesapp/bin/wesinterp" spliceai-select --vcf "$VEP_VCF" --out "$OUT/spliceai.select.vcf"
 N=$(grep -vc '^#' "$OUT/spliceai.select.vcf" || true)
 echo "SpliceAI: $N candidates, $WORKERS workers x $THREADS threads, chunks of $CHUNK ($(date))"
+if [ "$N" -eq 0 ]; then     # nothing to score: an empty result keeps the downstream steps simple
+  "$CONDA/envs/vep/bin/bgzip" -c "$OUT/spliceai.select.vcf" > "$OUT/spliceai.vcf.gz"
+  exit 0
+fi
 
 # split into chunks with the header repeated (only once: chunk files are reused on resume)
 C=$OUT/spliceai_chunks
