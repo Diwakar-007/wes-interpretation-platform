@@ -149,9 +149,12 @@ def main(cnv_dir: str, panel_dir: str) -> None:
         if flagged:
             out("\n| CNV | Genes | Copy number | Class | Evidence | Flags |")
             out("|---|---|---|---|---|---|")
+            def cell(text: str, n: int) -> str:     # the TSV joins items with " | ", which would split the table
+                text = text.replace(" | ", "; ").replace("|", "/")
+                return text if len(text) <= n else text[:n - 1] + "…"
             for r in flagged[:30]:
-                out(f"| {r['chrom']}:{r['start']}-{r['end']} {r['type']} | {r['genes'][:60]} | {r['copy_number']} | "
-                    f"{r['classification']} | {r['evidence'][:120]} | {r['flags'][:160]} |")
+                out(f"| {r['chrom']}:{r['start']}-{r['end']} {r['type']} | {cell(r['genes'], 60)} | {r['copy_number']} | "
+                    f"{r['classification']} | {cell(r['evidence'], 140)} | {cell(r['flags'], 200)} |")
 
 
 if __name__ == "__main__":

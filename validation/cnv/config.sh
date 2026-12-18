@@ -2,11 +2,11 @@
 # Panel: the GIAB exomes sequenced with HG002 (Oslo University Hospital, Agilent SureSelect v5,
 # HiSeq 2500, same flowcell lane). ExomeDepth needs references from the same kit and batch.
 source "$(dirname "${BASH_SOURCE[0]}")/../giab/config.sh"
-CNV_DIR="$HOME/ngs-data/validation/cnv"
+CNV_DIR="${CNV_DIR:-$HOME/ngs-data/validation/cnv}"
 PANEL_RAW="$CNV_DIR/raw"
 PANEL_FASTQ="$CNV_DIR/fastq"
 PANEL_RUN="$HOME/ngs-data/runs/giab_panel"
-CNV_PANEL="$HOME/ngs-data/annotation/cnv/panel_agilent_v5"    # ExomeDepth reference panel (--cnv_panel)
+CNV_PANEL="${CNV_PANEL:-$HOME/ngs-data/annotation/cnv/panel_agilent_v5}"    # ExomeDepth reference panel (--cnv_panel)
 OSLO="$GIAB_FTP/data"
 # sample  sex  path under $OSLO
 PANEL_SAMPLES=(
