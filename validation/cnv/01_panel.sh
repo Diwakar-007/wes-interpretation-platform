@@ -49,7 +49,7 @@ done
 export PATH="$HOME/.local/bin:$PATH"
 MAIN="$(cd "$(dirname "$0")/../../pipeline" && pwd)/main.nf"
 cd "$PANEL_RUN"
-nextflow run "$MAIN" -profile grch38,conda -ansi-log false -resume \
+nextflow run "$MAIN" -profile grch38,conda -ansi-log false -resume -c "$(dirname "$MAIN")/../validation/cnv/panel.config" \
   --input "$SHEET" --intervals "$REGIONS/mane_cds_pad10.bed" --scatter_count 8 \
   --vep_cache false --outdir "$PANEL_RUN"
 echo "[panel] done ($(date +%H:%M)): $(ls "$PANEL_RUN"/*/bam/*.bam 2>/dev/null | wc -l) BAMs in $PANEL_RUN"
