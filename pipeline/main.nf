@@ -68,7 +68,8 @@ workflow {
 
     ch_qc = PREPROCESS.out.qc.mix(CALL_VARIANTS.out.qc, MOSDEPTH.out.qc)
 
-    if (params.vep_cache) {
+    // `--vep_cache false` on the command line arrives as the string 'false' in recent Nextflow versions
+    if (params.vep_cache && params.vep_cache.toString() != 'false') {
         VEP_ANNOTATE(
             CALL_VARIANTS.out.vcf, ch_fasta, ch_fai,
             channel.value(file(params.vep_cache, checkIfExists: true)),
