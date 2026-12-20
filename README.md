@@ -41,7 +41,7 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 
 | Layer | Implementation |
 |---|---|
-| **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller, mosdepth + MultiQC QC |
+| **Pipeline** (`pipeline/`) | Nextflow DSL2, GATK4 best practices on GRCh38, scattered HaplotypeCaller with hard filters tuned on GIAB exomes (or DeepVariant with `--caller deepvariant`), mosdepth + MultiQC QC |
 | **Annotation** | Ensembl VEP 116 (offline, MANE Select picking), gnomAD v4.1, ClinVar, REVEL, AlphaMissense, gnomAD constraint; SpliceAI scored locally for rare non-null variants (~1,700 per exome, ~25 min on CPU) |
 | **CNVs** (`cnv/`) | ExomeDepth read-depth calls on MANE Select coding exons against a same-kit reference panel (GIAB Agilent v5 exomes); chrX against same-sex references; calls withheld when the sample does not match the panel (correlation < 0.97) |
 | **ACMG engine** (`interpretation/`) | Python package `wesinterp`: 11 automated criteria with ClinGen SVI refinements, Tavtigian 2020 point system; CNVs scored with the ACMG/ClinGen CNV standards (Riggs 2020, sections 2–3) |
@@ -238,21 +238,59 @@ the default; `--missense-predictor alphamissense|revel_am` selects the others.
 pairs), run through the full pipeline from FASTQ and compared with the **GIAB v4.2.1** truth set using **hap.py**. The evaluated region is the
 MANE Select coding exons ±10 bp within the GIAB high-confidence regions (34.4 Mb).
 
-| Region | Type | Recall | Precision | F1 |
-|---|---|---:|---:|---:|
-| All evaluated CDS (34.4 Mb) | SNV | 0.942 | 0.981 | 0.961 |
-| | Indel | 0.863 | 0.874 | 0.868 |
-| CDS with ≥ 20x coverage (91.7% of bases) | SNV | **0.982** | **0.985** | **0.984** |
-| | Indel | **0.961** | **0.897** | **0.928** |
+With the pipeline's current filters (tuned on GIAB exomes, below):
+
+| Region | Type | Recall | Precision | F1 | F1 with the GATK default filters |
+|---|---|---:|---:|---:|---:|
+| All evaluated CDS (34.4 Mb) | SNV | 0.955 | 0.989 | 0.972 | 0.961 |
+| | Indel | 0.843 | 0.940 | 0.889 | 0.868 |
+| CDS with ≥ 20x coverage (91.7% of bases) | SNV | **0.989** | **0.994** | **0.991** | 0.984 |
+| | Indel | **0.951** | **0.946** | **0.948** | 0.928 |
 
 Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
 
-- **Missed variants are mostly a coverage problem.** 1,252 SNVs are missed outright across all coverage; with the
-  ≥ 20x restriction only 338 remain. The 2015 capture kit, downsampling and scoring all MANE coding exons
-  (not only the kit's targets) leave 8% of the evaluated bases under 20x.
-- **Most false positives are calls at sites with no true variant, not genotype errors** (268 of 301 SNVs at ≥ 20x). Their Ti/Tv ratio is low
-  (query 2.44 vs truth 3.15), as expected for artifacts. The pipeline uses GATK hard filters because VQSR needs
-  more samples than a single exome. That is the next thing to improve.
+- **Missed variants are mostly a coverage problem.** With the default filters, 1,252 SNVs were missed outright
+  across all coverage; with the ≥ 20x restriction only 338 remained. The 2015 capture kit, downsampling and scoring
+  all MANE coding exons (not only the kit's targets) leave 8% of the evaluated bases under 20x.
+- **The default filters let through calls at sites with no true variant** (268 of 301 SNV false positives at
+  ≥ 20x), with a low Ti/Tv ratio (2.44 vs 3.15 in the truth set). VQSR needs more samples than one exome, so the hard
+  filters were tuned instead.
+
+**Tuned hard filters.** [`validation/giab/filters/`](validation/giab/filters/) labels every call of four GIAB
+exomes with hap.py (HG002 plus HG003, HG004, HG005: the same Agilent v5 kit, processed by this pipeline), tunes
+the thresholds by coordinate ascent on HG002 only, and checks them on the other three. The result
+([`pipeline/bin/hard_filter.sh`](pipeline/bin/hard_filter.sh)): SNPs QD < 3.5, QUAL < 30, FS > 60, MQRankSum < −5,
+ReadPosRankSum < −8, heterozygous allele balance < 0.2; indels QD < 4.5, QUAL < 80, FS > 200, MQRankSum < −5.5,
+ReadPosRankSum < −20, allele balance < 0.25. SOR and MQ are no longer used: the tuning
+found HG002's F1 higher without them.
+
+| Sample | SNV F1, GATK default → tuned | Indel F1, GATK default → tuned |
+|---|---|---|
+| HG002 (tuning) | 0.961 → 0.972 | 0.871 → 0.889 |
+| HG003 (held out) | 0.962 → 0.973 | 0.871 → 0.883 |
+| HG004 (held out) | 0.961 → 0.972 | 0.893 → 0.900 |
+| HG005 (held out, Chinese trio) | 0.958 → 0.970 | 0.905 → 0.922 |
+
+(These are hap.py runs on each sample's CDS ∩ GIAB benchmark region; the HG002 baseline differs from the table above
+in the third decimal because the per-sample region is built slightly differently.) The gain holds on every held-out
+sample. SNV false positives roughly halve and SNV recall also rises. For
+indels, false positives drop by about 60% while a few more true indels are filtered. In the HG002 example this
+removed three likely-pathogenic calls that rested on 2 alternate reads out of 7–9 (C7, KCNQ5, KDM6A).
+
+**DeepVariant (optional).** `--caller deepvariant` runs DeepVariant 1.6.1 (WES model, Docker) instead of
+HaplotypeCaller + filters:
+
+| Sample | SNV F1: GATK tuned / DeepVariant | Indel F1: GATK tuned / DeepVariant |
+|---|---|---|
+| HG002 | 0.972 / **0.979** | 0.889 / **0.926** |
+| HG003 | 0.973 / **0.979** | 0.883 / **0.930** |
+| HG004 | 0.972 / **0.979** | 0.900 / **0.935** |
+| HG005 | 0.970 / **0.977** | 0.922 / **0.946** |
+
+DeepVariant is more accurate on every sample, mostly through precision (HG002: 100 SNV false positives vs 246). It
+costs about twice the CPU time (49–70 min per exome on 4 cores; 57 min for HG002, vs about 25 min of wall time for the HaplotypeCaller
+shards), and its calling step peaked at 6.8 GB of memory, which is tight on an 8 GB WSL setup. GATK stays the default
+because trio mode needs GATK gVCFs (`scripts/trio_genotype.sh`); a DeepVariant trio would need GLnexus.
 
 ### CNV calling on GIAB exomes
 

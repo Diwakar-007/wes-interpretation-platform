@@ -24,7 +24,8 @@ bam_of() {
   esac
 }
 
-for s in "${@:-HG002 HG003 HG004 HG005}"; do
+SAMPLES=("$@"); [ ${#SAMPLES[@]} -gt 0 ] || SAMPLES=(HG002 HG003 HG004 HG005)
+for s in "${SAMPLES[@]}"; do
   bam=$(bam_of "$s")
   if [ ! -s "$OUT/$s.dv.vcf.gz" ]; then
     echo "[deepvariant] $s $(date +%H:%M)"
