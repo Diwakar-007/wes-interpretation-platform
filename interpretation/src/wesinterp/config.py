@@ -86,6 +86,18 @@ class Thresholds:
     pm1_window: int = 5
     pm1_min_residues: int = 4
 
+    # --- PM5_Strong: at least this many OTHER different amino-acid changes at the residue are P/LP in ClinVar
+    # (the upgrade used by the ClinGen RASopathy, SCN and BRCA1/2 panels; 0 disables it). In a gene with a ClinGen
+    # VCEP specification the upgrade is made only if the panel allows PM5 at Strong. ---
+    pm5_strong_min_changes: int = 2
+
+    # --- PP2: missense variant in a gene where missense variation is rarely benign and often pathogenic. Derived
+    # from ClinVar (>= 1 star, the variant itself left out): >= `pp2_min_pathogenic` P/LP missense variants and at
+    # most `pp2_max_benign_fraction` of the gene's classified missense variants B/LB. Genes with a VCEP
+    # specification get PP2 only where the panel allows it (most do not). 0 disables it. ---
+    pp2_min_pathogenic: int = 20
+    pp2_max_benign_fraction: float = 0.10
+
 
 # ClinGen SVI BA1 exception list (Ghosh et al. 2018, Hum Mutat 39:1525; list dated 2018-07-30).
 # These variants are common (> 5% in a population) but are not benign, so neither BA1 nor BS1 is applied.

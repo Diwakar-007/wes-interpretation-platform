@@ -16,7 +16,7 @@ from ..clinvar_index import parse_missense
 from ..config import BA1_EXCEPTIONS, DEFAULT_THRESHOLDS, FUNCTIONAL_REPEAT_GENES, Thresholds
 from ..models import Evidence, Variant
 from ..resources import ClinVarProteinIndex
-from .vcep import VCEP_RULES, GeneRule
+from .vcep import VCEP_MISSENSE_RULES, VCEP_RULES, GeneRule, MissenseRule
 
 LOF_CONSEQUENCES = {"stop_gained", "frameshift_variant", "splice_acceptor_variant", "splice_donor_variant"}
 INFRAME_CONSEQUENCES = {"inframe_insertion", "inframe_deletion", "stop_lost"}
@@ -35,6 +35,17 @@ class Context:
     clinvar_benign_missense: dict[str, dict[int, set[str]]] | None = None
     thresholds: Thresholds = DEFAULT_THRESHOLDS
     vcep: dict[str, GeneRule] = field(default_factory=lambda: dict(VCEP_RULES))   # gene -> ClinGen VCEP rule
+    # gene -> PM5/PP2 strengths a ClinGen VCEP allows
+    vcep_missense: dict[str, MissenseRule] = field(default_factory=lambda: dict(VCEP_MISSENSE_RULES))
+    _missense_keys: dict[str, tuple[frozenset[str], frozenset[str]]] = field(default_factory=dict, repr=False)
+
+    def missense_keys(self, gene: str) -> tuple[frozenset[str], frozenset[str]]:
+        """(P/LP, B/LB) ClinVar missense variant keys in `gene`, for PP2. Cached per gene."""
+        if gene not in self._missense_keys:
+            path = frozenset(r.genomic_key for recs in self.clinvar_protein.get(gene, {}).values() for r in recs)
+            benign = frozenset(k for keys in (self.clinvar_benign_missense or {}).get(gene, {}).values() for k in keys)
+            self._missense_keys[gene] = (path, benign)
+        return self._missense_keys[gene]
 
     def bs1_threshold(self, gene: str) -> tuple[float, str]:
         """BS1 allele-frequency cut-off for a gene, based on its known inheritance modes."""
@@ -190,8 +201,9 @@ def pvs1(v: Variant, ctx: Context) -> Evidence | None:
 
 def ps1_pm5(v: Variant, ctx: Context) -> Evidence | None:
     """PS1: same amino-acid change as a known pathogenic variant (different nucleotide change).
-    PM5: different amino-acid change at a residue where another missense change is pathogenic.
-    PS1 and PM5 are not applied together."""
+    PM5: different amino-acid change at a residue where another missense change is pathogenic. Strong when
+    >= Thresholds.pm5_strong_min_changes different changes there are pathogenic, unless the gene's ClinGen VCEP
+    does not allow PM5 at Strong. PS1 and PM5 are not applied together."""
     if not _is_missense(v):
         return None
     aa = parse_missense(v.hgvsp)
@@ -206,11 +218,36 @@ def ps1_pm5(v: Variant, ctx: Context) -> Evidence | None:
         return Evidence("PS1", "Strong", f"same change {r.protein_change} is {r.significance} in ClinVar "
                                          f"(VCV{r.variation_id}, {r.stars}*) via a different nucleotide change")
     other = [r for r in known if r.alt_aa != alt_aa]
-    if other:
-        r = max(other, key=lambda x: x.stars)
-        return Evidence("PM5", "Moderate", f"different change at same residue, {r.protein_change}, "
-                                           f"is {r.significance} in ClinVar (VCV{r.variation_id}, {r.stars}*)")
-    return None
+    if not other:
+        return None
+    changes = sorted({r.protein_change for r in other})
+    n_strong = ctx.thresholds.pm5_strong_min_changes
+    rule = ctx.vcep_missense.get(v.gene)
+    vcep_allows = rule is None or rule.pm5 is None or "Strong" in rule.pm5
+    if n_strong and len(changes) >= n_strong and vcep_allows:
+        return Evidence("PM5", "Strong", f"{len(changes)} different changes at the same residue are P/LP in ClinVar "
+                                         f"({', '.join(changes[:5])}{', ...' if len(changes) > 5 else ''})")
+    r = max(other, key=lambda x: x.stars)
+    return Evidence("PM5", "Moderate", f"different change at same residue, {r.protein_change}, "
+                                       f"is {r.significance} in ClinVar (VCV{r.variation_id}, {r.stars}*)")
+
+
+def pp2(v: Variant, ctx: Context) -> Evidence | None:
+    """Missense variant in a gene with a low rate of benign missense variation, where missense variants are a
+    common disease mechanism (ACMG 2015). Measured in ClinVar with the variant itself left out
+    (Thresholds.pp2_*). Genes with a ClinGen VCEP specification follow the panel: most mark PP2 not applicable."""
+    t = ctx.thresholds
+    if not t.pp2_min_pathogenic or ctx.clinvar_benign_missense is None or not _is_missense(v):
+        return None
+    rule = ctx.vcep_missense.get(v.gene)
+    if rule is not None and rule.pp2 is not None and "Supporting" not in rule.pp2:
+        return None
+    path, benign = ctx.missense_keys(v.gene)
+    n_p, n_b = len(path - {v.key}), len(benign - {v.key})
+    if n_p < t.pp2_min_pathogenic or n_b > t.pp2_max_benign_fraction * (n_p + n_b):
+        return None
+    return Evidence("PP2", "Supporting", f"{v.gene}: {n_p} P/LP vs {n_b} B/LB missense variants in ClinVar "
+                                         f"({100 * n_b / (n_p + n_b):.0f}% benign)")
 
 
 def pm1(v: Variant, ctx: Context) -> Evidence | None:
@@ -412,5 +449,5 @@ def bp7(v: Variant, ctx: Context) -> Evidence | None:
 
 
 ALL_RULES: list[Callable[[Variant, Context], Evidence | None]] = [
-    pvs1, ps1_pm5, pm1, pm2, pm4, pp3_bp4, ba1, bs1, bp3, bp7,
+    pvs1, ps1_pm5, pm1, pm2, pm4, pp2, pp3_bp4, ba1, bs1, bp3, bp7,
 ]

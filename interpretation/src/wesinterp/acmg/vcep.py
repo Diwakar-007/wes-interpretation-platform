@@ -50,3 +50,40 @@ def load_rules(path: Path = TABLE) -> dict[str, GeneRule]:
 
 
 VCEP_RULES = load_rules()
+
+
+# ---------------------------------------------------------------- missense criteria (PM5, PP2)
+
+MISSENSE_TABLE = Path(__file__).with_name("vcep_missense.tsv")
+
+
+@dataclass(frozen=True)
+class MissenseRule:
+    """Strengths a VCEP allows for PM5 and PP2. None = the specification does not cover the criterion;
+    an empty set = the panel marks it not applicable."""
+    gene: str
+    specs: str
+    pm5: frozenset[str] | None
+    pp2: frozenset[str] | None
+
+    @property
+    def source(self) -> str:
+        return f"ClinGen VCEP {self.specs.replace(';', ', ')}"
+
+
+def _strengths(cell: str) -> frozenset[str] | None:
+    if not cell:
+        return None
+    return frozenset() if cell == "-" else frozenset(cell.split(","))
+
+
+def load_missense_rules(path: Path = MISSENSE_TABLE) -> dict[str, MissenseRule]:
+    rules = {}
+    with path.open() as f:
+        for row in csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"):
+            r = {k: (v or "").strip() for k, v in row.items()}
+            rules[r["gene"]] = MissenseRule(r["gene"], r["specs"], _strengths(r["pm5"]), _strengths(r["pp2"]))
+    return rules
+
+
+VCEP_MISSENSE_RULES = load_missense_rules()

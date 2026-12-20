@@ -54,7 +54,8 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | Criterion | Rule |
 |---|---|
 | PVS1 | Null variant (nonsense, frameshift, canonical splice, start-lost) where **LoF is a known disease mechanism**: ClinGen haploinsufficiency 3 / autosomal recessive 30, ≥ 3 other pathogenic truncating ClinVar variants (leave-one-out), or gnomAD LOEUF < 0.6. Downgraded for last-exon truncations (NMD escape), start-lost, and indels confined to a UTR splice site |
-| PS1 / PM5 | Same amino-acid change / different change at the same residue as a ClinVar P/LP missense variant (excluding the variant itself) |
+| PS1 / PM5 | Same amino-acid change / different change at the same residue as a ClinVar P/LP missense variant (excluding the variant itself). **PM5_Strong** when ≥ 2 other different changes at the residue are P/LP |
+| PP2 | Missense variant in a gene where ClinVar holds ≥ 20 P/LP missense variants and ≤ 10% of its classified missense variants are B/LB (leave-one-out) |
 | PM1 | Hotspot: ClinVar P/LP missense at ≥ 4 other residues within ±5 amino acids, and no benign missense in that window |
 | PM2_Supporting | Absent from gnomAD, or popmax AF below an **inheritance-aware** cut-off scaled to gnomAD v4: 0.01% for recessive genes, 0.001% otherwise |
 | PM4 / BP3 | In-frame indel or stop-loss / in-frame indel inside a tandem repeat of the reference (1–6 bp unit, ≥ 4 copies, ≥ 12 bp), which gets BP3 instead of PM4. Genes whose coding repeat expansions cause disease (PHOX2B, ARX, HTT, ATXNs, …) are exempt |
@@ -63,7 +64,8 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
 
 For 91 genes with a released ClinGen expert-panel (VCEP) specification, BA1, BS1 and PM2 use that panel's
-cut-offs instead (see [Validation](#acmg-engine-vs-clinvar-expert-panels)).
+cut-offs instead. For 132 genes, PM5_Strong and PP2 are given only where the panel allows them (see
+[Validation](#acmg-engine-vs-clinvar-expert-panels)).
 
 In **trio mode** (below), PM6 and PM3 are added too. Other criteria that need case-level or literature data (PS2
 confirmed de novo, PS3/BS3 functional, PS4, PP1 segregation) are left for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
@@ -124,14 +126,14 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,698** | 3,129 | 18 |
-| **VUS** (4,083) | 403 | 3,226 | 454 |
-| **B/LB** (5,744) | 8 | 1,424 | **4,312** |
+| **P/LP** (12,845) | **9,899** | 2,928 | 18 |
+| **VUS** (4,083) | 442 | 3,190 | 451 |
+| **B/LB** (5,744) | 8 | 1,427 | **4,309** |
 
-- **Precision for P/LP: 95.9%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel
+- **Precision for P/LP: 95.7%** (98.2% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel
   agrees. Most of the rest are expert-panel VUS rather than benign variants.
-- **Sensitivity for P/LP: 75.5%** overall, **93.7%** for truncating variants, 42.4% for missense.
-- **Benign variants called B/LB: 75.1%** (71.6% on the 2★ sample).
+- **Sensitivity for P/LP: 77.1%** overall (78.0% on the 2★ sample), **93.7%** for truncating variants, 48.1% for missense.
+- **Benign variants called B/LB: 75.0%** (71.6% on the 2★ sample).
 - **Serious errors are rare:** out of 18,589 variants, 18 pathogenic variants were called benign and 8 benign variants
   were called pathogenic.
 
@@ -168,6 +170,35 @@ pathogenic changes at the same residue.
 
 Missense variants stay hard for any annotation-only tool: their strongest evidence (functional assays, segregation,
 case counts) isn't in the VCF.
+
+**PM5_Strong and PP2.** After the REVEL fix, 741 missed expert-panel pathogenic missense variants sat at 5 points, one
+short of Likely pathogenic. The most common pattern was PM2_Supporting + PM5 + PP3_Moderate. Two standard rules were
+added. PM5 becomes Strong when at least two other changes at the residue are pathogenic, as the ClinGen RASopathy,
+SCN and BRCA1/2 panels allow. PP2 applies in genes where ClinVar's missense variants are mostly pathogenic, with the
+variant itself left out. Most expert panels mark PP2 *not applicable* for their genes (123 of 132), and 46 don't allow
+PM5 at Strong. So for the 132 genes with a released specification, the upgrades follow the panel, read from the CSpec
+registry ([`build_missense_table.py`](validation/vcep/build_missense_table.py)).
+
+| | Missense P/LP found | All P/LP found | Precision | Benign → P/LP | P/LP → benign |
+|---|---:|---:|---:|---:|---:|
+| Expert set, before | 42.4% | 75.5% | 95.9% | 8 | 18 |
+| Expert set, after | **48.1%** | **77.1%** | 95.7% | 8 | 18 |
+| 2★ sample, before | 33.0% | 74.5% | 98.6% | 0 | 7 |
+| 2★ sample, after | **47.0%** | **78.0%** | 98.2% | 0 | 7 |
+
+The gain is largest in genes without a panel (expert set 34.0% → 49.5%, 2★ 29.8% → 45.0%). The cost is 39 more
+expert-panel VUS and 12 more 2★ VUS called Likely pathogenic, and 3 expert-panel benign variants moved from benign to
+VUS. No benign↔pathogenic error was added. Tested and not used:
+- PP2 in every gene, ignoring the panels: in LDLR alone it called 48 expert-panel VUS Likely pathogenic while gaining
+  37 pathogenic variants; across all genes precision fell to 94.9%.
+- A looser PP2 (≤ 20% benign) would add 3 more points on the 2★ sample (47.0% → 50.2%) for 0.2 points of precision.
+  It was left at 10%, closer to ACMG's "low rate of benign missense variation".
+- Also removing PM5 where a panel marks it not applicable (GCK, HNF1A, FBN1, …): missense sensitivity dropped (2★:
+  47.0% → 45.3%), with no precision gain on the 2★ sample.
+
+On the real HG002 exome, the change adds one Likely pathogenic call at exactly 6 points: DNMT3A p.Cys911Tyr
+(PM2_Supporting + PP2 + PP3_Strong, REVEL 0.936). ClinVar lists it as a VUS. The GIAB truth set confirms it, and
+both parents lack it, so it is a real de novo variant in a person with no reported disease.
 
 **Splicing.** SpliceAI scores (17,862 rare variants, computed locally on CPU with a batched scorer that matches the
 official CLI) raised benign→B/LB from 47.8% to **51.3%** (2★ sample: 54.8% to 58.3%), mostly on intronic variants
@@ -219,7 +250,8 @@ repeat expansions cause disease (PHOX2B, ARX, HTT, …) keep the old rule, since
 known function.
 
 **AlphaMissense instead of REVEL: tested, not adopted.** ClinGen has calibrated AlphaMissense thresholds (Bergquist et
-al. 2025: PP3 ≥ 0.792 / 0.906 / 0.990, BP4 ≤ 0.169 / 0.099). On the same expert-panel set:
+al. 2025: PP3 ≥ 0.792 / 0.906 / 0.990, BP4 ≤ 0.169 / 0.099). On the same expert-panel set (measured before
+PM5_Strong and PP2 were added):
 
 | PP3/BP4 for missense | Precision (P/LP calls) | Pathogenic called benign | Missense pathogenic found | Missense benign found |
 |---|---:|---:|---:|---:|
@@ -358,7 +390,7 @@ The results cover HG002's 64,620 variants:
 
 ### Tests
 
-The CI runs on every push: 117 tests for the ACMG engine, CNV classification, trio inheritance, HPO ranking and report, 20 web API tests, and `nextflow lint`.
+The CI runs on every push: 123 tests for the ACMG engine, CNV classification, trio inheritance, HPO ranking and report, 20 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

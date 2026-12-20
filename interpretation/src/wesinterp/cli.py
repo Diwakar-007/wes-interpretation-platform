@@ -170,6 +170,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
     )
     if getattr(args, "no_vcep", False):
         ctx.vcep = {}
+        ctx.vcep_missense = {}
     predictor = getattr(args, "missense_predictor", "revel")
     if predictor != ctx.thresholds.missense_predictor:
         ctx.thresholds = dataclasses.replace(ctx.thresholds, missense_predictor=predictor)
@@ -331,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--fasta", help="GRCh38 reference FASTA (plain or bgzip, indexed): enables the tandem-repeat "
                                    "check for PM4/BP3")
     c.add_argument("--no-vcep", action="store_true",
-                   help="use the generic frequency cut-offs for all genes, not the ClinGen VCEP gene-specific ones")
+                   help="use the generic rules for all genes, not the ClinGen VCEP gene-specific ones "
+                        "(frequency cut-offs, and which PM5/PP2 strengths are allowed)")
     c.add_argument("--missense-predictor", choices=["revel", "alphamissense", "revel_am"], default="revel",
                    help="calibrated score for missense PP3/BP4: REVEL (default), AlphaMissense, or REVEL with "
                         "AlphaMissense where REVEL has no score")

@@ -309,7 +309,8 @@
   in protein-coding genes that are not already null variants.{% endif %}</p>
   <p><b>Classification.</b> ACMG/AMP 2015 criteria with ClinGen SVI refinements, combined using the Bayesian points system
   (Tavtigian et al. 2020: Pathogenic ≥10, Likely pathogenic 6–9, VUS 0–5, Likely benign −1 to −6, Benign ≤−7).
-  Automated criteria: PVS1 (ClinGen dosage, ClinVar truncating variants or LOEUF &lt; {{ thresholds.loeuf_max }}), PS1/PM5 (ClinVar),
+  Automated criteria: PVS1 (ClinGen dosage, ClinVar truncating variants or LOEUF &lt; {{ thresholds.loeuf_max }}), PS1/PM5 (ClinVar; PM5_Strong when ≥{{ thresholds.pm5_strong_min_changes }} other changes at the residue are pathogenic),
+  PP2 (≥{{ thresholds.pp2_min_pathogenic }} pathogenic and ≤{{ (thresholds.pp2_max_benign_fraction * 100) | round | int }}% benign missense variants in the gene in ClinVar; PM5_Strong and PP2 only where the gene's ClinGen expert panel allows them),
   PM1 (ClinVar hotspot: pathogenic missense at ≥{{ thresholds.pm1_min_residues }} other residues within ±{{ thresholds.pm1_window }} aa, none benign), PM2_Supporting (absent, or popmax AF &lt; {{ thresholds.pm2_af_recessive }} in recessive genes and &lt; {{ thresholds.pm2_af }} otherwise),
   PM4 and BP3 (in-frame indels outside / inside a perfect tandem repeat of the reference, except in genes whose coding repeat expansions cause disease), PP3/BP4 (REVEL thresholds from Pejaver et al. 2022{% if resources.SpliceAI is defined %}; SpliceAI ≥ {{ thresholds.spliceai_pp3 }} / ≤ {{ thresholds.spliceai_bp4 }}
   following Walker et al. 2023, no SpliceAI-only BP4 at donor +3 to +6 or in the polypyrimidine tract{% endif %}), BA1 (&gt; {{ thresholds.ba1_af * 100 }}%), BS1 (inheritance-aware:

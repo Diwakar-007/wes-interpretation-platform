@@ -1,7 +1,11 @@
+import dataclasses
+
 import pytest
 from conftest import make_variant
 
 from wesinterp.acmg import criteria as c
+from wesinterp.acmg.vcep import MissenseRule
+from wesinterp.resources import ClinVarProteinRecord
 
 
 # ---------------- PVS1
@@ -115,6 +119,64 @@ def test_pm5_different_change_same_residue(ctx):
 
 def test_ps1_pm5_need_missense(ctx):
     assert c.ps1_pm5(make_variant(consequence=["synonymous_variant"], hgvsp="p.Arg100="), ctx) is None
+
+
+def _add_gly200arg(ctx):
+    ctx.clinvar_protein["GENE1"][200].append(
+        ClinVarProteinRecord("GENE1", "Gly", 200, "Arg", "chr1", 2001, "G", "C", "Pathogenic", 2, "333"))
+
+
+def test_pm5_strong_with_two_other_pathogenic_changes(ctx):
+    _add_gly200arg(ctx)
+    e = c.ps1_pm5(make_variant(hgvsp="p.Gly200Val"), ctx)
+    assert e.label == "PM5_Strong" and e.points == 4 and "p.Gly200Arg" in e.reason
+    # the variant's own record is not counted: Gly200Arg itself has only Gly200Asp beside it
+    e = c.ps1_pm5(make_variant(pos=2001, ref="G", alt="C", hgvsp="p.Gly200Arg"), ctx)
+    assert e.label == "PM5"
+
+
+def test_pm5_strong_follows_vcep(ctx):
+    _add_gly200arg(ctx)
+    ctx.vcep_missense["GENE1"] = MissenseRule("GENE1", "GN000 v1", frozenset({"Moderate", "Supporting"}), None)
+    assert c.ps1_pm5(make_variant(hgvsp="p.Gly200Val"), ctx).label == "PM5"
+    ctx.vcep_missense["GENE1"] = MissenseRule("GENE1", "GN000 v1", frozenset({"Strong", "Moderate"}), None)
+    assert c.ps1_pm5(make_variant(hgvsp="p.Gly200Val"), ctx).label == "PM5_Strong"
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, pm5_strong_min_changes=0)     # upgrade switched off
+    assert c.ps1_pm5(make_variant(hgvsp="p.Gly200Val"), ctx).label == "PM5"
+
+
+# ---------------- PP2
+def test_pp2_gene_with_mostly_pathogenic_missense(ctx):
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, pp2_min_pathogenic=2)
+    ctx.clinvar_benign_missense = {}
+    e = c.pp2(make_variant(), ctx)                                   # 2 P/LP, 0 B/LB in GENE1
+    assert e.label == "PP2" and e.points == 1
+    assert c.pp2(make_variant(pos=999, ref="G", alt="A"), ctx) is None   # leaves itself out: only 1 other P/LP
+    assert c.pp2(make_variant(consequence=["synonymous_variant"]), ctx) is None
+    assert c.pp2(make_variant(gene="TOLERANT"), ctx) is None
+
+
+def test_pp2_not_applied_with_benign_missense_or_without_benign_index(ctx):
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, pp2_min_pathogenic=2)
+    assert c.pp2(make_variant(), ctx) is None                        # benign index not loaded
+    ctx.clinvar_benign_missense = {"GENE1": {150: {"chr1-1500-A-G"}}}
+    assert c.pp2(make_variant(), ctx) is None                        # 1 of 3 benign > 10%
+
+
+def test_pp2_follows_vcep(ctx):
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, pp2_min_pathogenic=2)
+    ctx.clinvar_benign_missense = {}
+    ctx.vcep_missense["GENE1"] = MissenseRule("GENE1", "GN000 v1", None, frozenset())       # not applicable
+    assert c.pp2(make_variant(), ctx) is None
+    ctx.vcep_missense["GENE1"] = MissenseRule("GENE1", "GN000 v1", None, frozenset({"Supporting"}))
+    assert c.pp2(make_variant(), ctx).label == "PP2"
+
+
+def test_vcep_missense_table_loads():
+    from wesinterp.acmg.vcep import VCEP_MISSENSE_RULES
+    assert VCEP_MISSENSE_RULES["MYH7"].pp2 == frozenset()            # cardiomyopathy VCEP: PP2 not applicable
+    assert "Strong" in VCEP_MISSENSE_RULES["PTPN11"].pm5             # RASopathy VCEP allows PM5_Strong
+    assert VCEP_MISSENSE_RULES["PTEN"].pp2 == frozenset({"Supporting"})
 
 
 # ---------------- frequency: PM2 / BS1 / BA1
