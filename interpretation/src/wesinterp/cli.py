@@ -22,7 +22,7 @@ from .vcf_reader import read_vep_vcf
 TSV_COLUMNS = ["chrom", "pos", "ref", "alt", "genotype", "gene", "transcript", "consequence", "hgvsc", "hgvsp",
                "rsid", "popmax_af", "revel", "am_class", "clinvar_sig", "clinvar_review", "clinvar_disease",
                "criteria", "points", "classification", "clinvar_concordance", "evidence_detail",
-               "engine_classification", "classification_basis", "spliceai"]
+               "engine_classification", "classification_basis", "spliceai", "inheritance"]
 
 
 def _fmt(x) -> str:
@@ -125,6 +125,32 @@ def _classify_cnvs(args, ctx, dosage, snv_results, patient_terms, annotations, o
                       "standards (Riggs 2020) sections 2-3"}
 
 
+def _apply_trio(args, results, ctx, patient_terms, annotations, ontology) -> dict:
+    """Trio mode: parental origin of every variant, PM6 (de novo, phenotype fits) and PM3 (in trans)."""
+    from . import trio as T
+    if not (args.proband and args.father and args.mother):
+        raise SystemExit("--trio needs --proband, --father and --mother")
+    sites = T.load_trio(args.trio, args.proband, args.father, args.mother)
+    fits = None
+    if patient_terms and annotations:
+        from .hpo import phenotype_score
+        cache: dict[str, bool] = {}
+
+        def fits(gene: str) -> bool:
+            if gene not in cache:
+                cache[gene] = phenotype_score(patient_terms, gene, annotations, ontology)[0] >= T.PHENOTYPE_FIT
+            return cache[gene]
+    counts = T.apply_trio(results, sites, args.sex or "", ctx.gene_modes, fits)
+    qc = T.mendelian_qc(sites)
+    pm6 = sum(any(e.code == "PM6" for e in r.evidence) for r in results)
+    pm3 = sum(any(e.code == "PM3" for e in r.evidence) for r in results)
+    print(f"  trio: {dict(counts)}; PM6 {pm6}, PM3 {pm3}; Mendelian errors {qc['mendelian_errors']} of "
+          f"{qc['sites']} confident sites", file=sys.stderr)
+    return {"proband": args.proband, "father": args.father, "mother": args.mother,
+            "inheritance": dict(counts), "pm6": pm6, "pm3": pm3, **qc,
+            "phenotype_used": fits is not None}
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
     ontology = annotations = None
     if args.hpo_dir:
@@ -167,6 +193,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
     patient_terms: list[str] = []
     if annotations:
         patient_terms = _resolve_terms(args.hpo_terms or "", ontology)
+    trio = _apply_trio(args, results, ctx, patient_terms, annotations, ontology) if args.trio else None
     cnv = _classify_cnvs(args, ctx, dosage, results, patient_terms, annotations, ontology) if args.cnv else None
     if annotations:
         from .prioritize import prioritize
@@ -194,7 +221,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
                 v.hgvsc, v.hgvsp, v.rsid, v.popmax_af, v.revel, v.am_class, v.clinvar_sig, v.clinvar_review,
                 v.clinvar_disease, r.criteria, r.points, r.classification, r.clinvar_concordance,
                 " | ".join(f"{e.label}: {e.reason}" for e in r.evidence),
-                r.engine_classification, r.classification_basis, v.spliceai)])
+                r.engine_classification, r.classification_basis, v.spliceai, v.inheritance)])
 
     if args.json:
         with open(args.json, "w") as fh:
@@ -218,6 +245,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
                                            for q, m, ic in c.matched_terms],
                 } for c in candidates],
                 **({"cnv": cnv} if cnv is not None else {}),
+                **({"trio": trio} if trio is not None else {}),
             }, fh, indent=1)
 
     counts = Counter(r.classification for r in results)
@@ -300,7 +328,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--cnv-qc", help="QC table from cnv/exomedepth_call.R (calls are not reported if it fails)")
     c.add_argument("--cnv-targets", help="CNV target BED (gene models: in-frame fraction of intragenic deletions)")
     c.add_argument("--cnv-out", help="output TSV of classified CNVs")
-    c.add_argument("--sex", default="", help="Male/Female: copy-number baseline on chrX")
+    c.add_argument("--sex", default="", help="Male/Female: copy-number baseline on chrX; X inheritance in trio mode")
+    c.add_argument("--trio", help="joint-genotyped trio VCF from scripts/trio_genotype.sh (enables inheritance, "
+                                  "de novo PM6 and in-trans PM3); needs --proband, --father and --mother")
+    c.add_argument("--proband", help="proband sample name in --trio")
+    c.add_argument("--father", help="father sample name in --trio")
+    c.add_argument("--mother", help="mother sample name in --trio")
     c.add_argument("--all-filters", action="store_true", help="include non-PASS variants")
     c.add_argument("--hpo-dir", help="HPO folder (hp.obo, genes_to_phenotype.txt): enables inheritance-aware "
                                      "BS1 and gene ranking")

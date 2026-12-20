@@ -45,6 +45,8 @@ class Variant:
     clinvar_review: str = ""
     clinvar_disease: str = ""
     rsid: str = ""
+    inheritance: str = ""                   # trio mode: de novo / paternal / maternal / both parents / ...
+    inheritance_note: str = ""
 
     @property
     def key(self) -> str:

@@ -53,14 +53,22 @@ def inheritance_fit(modes: set[str], variants: list[Classification]) -> tuple[st
     zyg = [zygosity(r.variant.genotype) for r in variants]
     hom = any(z in ("homozygous", "hemizygous") for z in zyg)
     n_het = zyg.count("heterozygous")
+    # trio mode: parental origin of the heterozygous variants (empty without a trio)
+    origins = {r.variant.inheritance for r, z in zip(variants, zyg) if z == "heterozygous"}
+    de_novo = any(r.variant.inheritance == "de novo" for r in variants)
     if not modes:
         return "inheritance unknown", 0.7
     if modes & (DOMINANT_MODES | {"XL"}):
-        return f"fits {'/'.join(sorted(modes & (DOMINANT_MODES | {'XL'})))}", 1.0
+        fit = f"fits {'/'.join(sorted(modes & (DOMINANT_MODES | {'XL'})))}"
+        return (fit + " (de novo)" if de_novo else fit), 1.0
     if modes & RECESSIVE_MODES:
         if hom:
             return "fits AR (homozygous)", 1.0
         if n_het >= 2:
+            if {"paternal", "maternal"} <= origins:
+                return "fits AR (compound heterozygous, in trans)", 1.0
+            if len(origins) == 1 and origins & {"paternal", "maternal"}:
+                return "AR gene, but both variants come from the same parent (in cis)", 0.3
             return "possible AR (compound heterozygous, phase unknown)", 0.8
         return "AR gene but single heterozygous variant (carrier?)", 0.3
     return f"modes: {'/'.join(sorted(modes))}", 0.7

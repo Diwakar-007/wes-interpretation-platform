@@ -62,8 +62,8 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
 | BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
 
-Criteria that need case-level or literature data (PS2/PM6 de novo, PS3/BS3 functional, PS4, PP1 segregation) are left
-for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
+In **trio mode** (below), PM6 and PM3 are added too. Other criteria that need case-level or literature data (PS2
+confirmed de novo, PS3/BS3 functional, PS4, PP1 segregation) are left for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
 of the exact variant, it is reported instead, with the automated call shown next to it. This is how CFTR p.Phe508del is
 reported as pathogenic: its decisive evidence is functional and case-level, so the rules alone reach only VUS. The
 validation below measures the automated rules only.
@@ -85,6 +85,28 @@ Exon-level CNVs are scored with the gene-content and dosage sections of the ACMG
 ≥ 0.99 is pathogenic, 0.90–0.98 likely pathogenic, anything else VUS. There is no CNV population database here, so
 no CNV is called benign. Recessive genes are not dosage-scored: a homozygous (or male hemizygous) deletion of one, or a
 heterozygous deletion with a second variant in the same gene, is flagged for the analyst instead.
+
+### Trio mode
+
+With the parents' gVCFs, the three samples are genotyped jointly (`scripts/trio_genotype.sh`: GATK CombineGVCFs +
+GenotypeGVCFs over the capture targets ± 100 bp), and every proband variant gets an inheritance label: paternal,
+maternal, both parents, de novo, Mendelian error or unknown.
+
+| Rule | Detail |
+|---|---|
+| De novo | Both parents confidently homozygous reference (GQ ≥ 20, depth ≥ 10, at most 1 alt read); proband allele balance 0.2–0.8; gnomAD popmax < 0.1%; no other apparent de novo within 20 bp (clusters are misaligned reads) |
+| PM6 (Moderate) | De novo variant (parentage not confirmed) in a gene whose phenotype match to the patient's HPO terms is ≥ 0.6. Without HPO terms, no PM6 |
+| PM3 | Recessive gene (AR, XLR): in trans with a pathogenic variant = Moderate, with a likely pathogenic one = Supporting (ClinGen SVI 2019). The partner's class is taken before PM3 is added |
+| Ranking | Two variants in an AR gene from different parents rank as compound heterozygous; from the same parent (in cis) they are ranked down |
+| Edge cases | A homozygous proband with only one carrier parent is reported as a Mendelian error (possible deletion or uniparental disomy); a son's chrX variants come from the mother |
+
+```bash
+bash scripts/trio_genotype.sh proband.g.vcf.gz father.g.vcf.gz mother.g.vcf.gz targets.bed GRCh38.fa trio.vcf.gz
+wesinterp classify --vcf proband.vep.vcf.gz ... --sex Male \
+    --trio trio.vcf.gz --proband HG002 --father HG003 --mother HG004
+```
+
+Trio mode is available from the command line. The web app still analyses single samples.
 
 ## Validation
 
@@ -225,9 +247,34 @@ Validating also found two bugs, both now fixed:
 - A copy-number estimate of 0 could appear next to a "heterozygous deletion" flag. The copy number and the flag now use
   the same cut-off.
 
+### Trio on the GIAB Ashkenazi trio
+
+HG002 (son) with HG003 (father) and HG004 (mother), each processed by this pipeline. Joint genotyping took 7 minutes.
+The results cover HG002's 64,620 variants:
+
+| Inheritance | Variants |
+|---|---|
+| From both parents | 31,602 |
+| Maternal | 11,855 |
+| Paternal | 11,303 |
+| Unknown: low parental coverage, or proband genotype not confident in the joint call | 9,776 |
+| Mendelian error | 54 |
+| De novo | 30 |
+
+- **Mendelian consistency.** 186 errors in 58,833 confident autosomal sites (0.32%). This includes sites called
+  homozygous in HG002 where only one parent carries the variant, mostly allelic dropout or small deletions.
+- **De novo.** A typical exome carries about one true coding de novo mutation. 30 candidates is still more than that.
+  All have good parental coverage (10–90 reads, at most 1 alt read); some will be cell-line mutations in the GIAB lines, the
+  rest artifacts. Before the gnomAD filter there were 113: the other 83 were common variants (up to 71% allele
+  frequency) missed in a parent, many in hard-to-map genes (HLA, MUC4, FAM186A, TAS2R14, GOLGA6L2). The cluster filter
+  removed none here beyond those, but it is kept for rare clustered calls. A de novo call is a candidate to confirm by
+  Sanger sequencing, which is why PM6 is used rather than PS2.
+- **Effect on classification.** No change to HG002's classifications without HPO terms (no PM6) and no PM3 (no recessive
+  gene with a second, pathogenic variant in trans), as expected for a healthy individual.
+
 ### Tests
 
-The CI runs on every push: 101 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 110 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
@@ -292,7 +339,8 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 8 GB (with m
 - SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.
 - SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
 - ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.
-- Singleton analysis only (no trio de novo or segregation evidence).
+- Trio mode is command-line only and needs the parents' gVCFs from this pipeline. De novo calls are candidates, not
+  confirmed (no PS2), and segregation in larger families (PP1) is not scored.
 
 ## Author
 
