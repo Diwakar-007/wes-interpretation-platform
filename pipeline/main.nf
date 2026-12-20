@@ -62,7 +62,7 @@ workflow {
                ch_known, ch_known_tbi, PREPARE_INTERVALS.out.padded)
 
     CALL_VARIANTS(PREPROCESS.out.bam, ch_fasta, ch_fai, ch_dict,
-                  PREPARE_INTERVALS.out.scattered)
+                  PREPARE_INTERVALS.out.scattered, PREPARE_INTERVALS.out.padded)
 
     MOSDEPTH(PREPROCESS.out.bam, ch_bed)
 
