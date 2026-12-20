@@ -167,6 +167,8 @@ def cmd_classify(args: argparse.Namespace) -> int:
         clingen_hi=load_clingen_dosage(dosage) if dosage else {},
         gene_modes=annotations.gene_modes if annotations else {},
     )
+    if getattr(args, "no_vcep", False):
+        ctx.vcep = {}
     if not (lof_index and dosage):
         print("  note: ClinVar LoF index or ClinGen dosage list not found; PVS1 falls back to LOEUF only",
               file=sys.stderr)
@@ -324,6 +326,8 @@ def main(argv: list[str] | None = None) -> int:
                                       "PP3/BP4 and SpliceAI-aware BP7)")
     c.add_argument("--fasta", help="GRCh38 reference FASTA (plain or bgzip, indexed): enables the tandem-repeat "
                                    "check for PM4/BP3")
+    c.add_argument("--no-vcep", action="store_true",
+                   help="use the generic frequency cut-offs for all genes, not the ClinGen VCEP gene-specific ones")
     c.add_argument("--cnv", help="ExomeDepth calls from cnv/exomedepth_call.R (enables CNV classification)")
     c.add_argument("--cnv-qc", help="QC table from cnv/exomedepth_call.R (calls are not reported if it fails)")
     c.add_argument("--cnv-targets", help="CNV target BED (gene models: in-frame fraction of intragenic deletions)")

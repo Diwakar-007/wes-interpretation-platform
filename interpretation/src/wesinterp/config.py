@@ -10,6 +10,14 @@ from dataclasses import dataclass
 # Founder / small populations (ASJ, FIN, MID, AMI, "remaining") are excluded, as ClinGen recommends.
 POPMAX_POPULATIONS = ("AFR", "AMR", "EAS", "NFE", "SAS")
 
+# gnomAD v4.1 allele numbers per population (e = exomes, g = genomes), taken as 1 / the smallest non-zero AF the VEP
+# cache reports. VEP gives frequencies only, so allele counts and the filtering allele frequency are estimated from
+# these (see vcf_reader.faf95). Sites with lower coverage have a smaller AN, which makes the estimate slightly high.
+GNOMAD_AN = {
+    ("e", "AFR"): 33478, ("e", "AMR"): 44723, ("e", "EAS"): 39698, ("e", "NFE"): 1111975, ("e", "SAS"): 86282,
+    ("g", "AFR"): 41597, ("g", "AMR"): 15314, ("g", "EAS"): 5208, ("g", "NFE"): 68073, ("g", "SAS"): 4838,
+}
+
 
 @dataclass(frozen=True)
 class Thresholds:

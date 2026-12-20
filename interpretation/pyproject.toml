@@ -18,6 +18,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "wesinterp.report" = ["templates/*.j2"]
+"wesinterp.acmg" = ["*.tsv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

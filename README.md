@@ -62,6 +62,9 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
 | BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
 
+For 91 genes with a released ClinGen expert-panel (VCEP) specification, BA1, BS1 and PM2 use that panel's
+cut-offs instead (see [Validation](#acmg-engine-vs-clinvar-expert-panels)).
+
 In **trio mode** (below), PM6 and PM3 are added too. Other criteria that need case-level or literature data (PS2
 confirmed de novo, PS3/BS3 functional, PS4, PP1 segregation) are left for the analyst. The report says so. When ClinVar holds an **expert-panel or practice-guideline (3–4★)** classification
 of the exact variant, it is reported instead, with the automated call shown next to it. This is how CFTR p.Phe508del is
@@ -118,15 +121,16 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,701** | 3,137 | 7 |
-| **VUS** (4,083) | 404 | 3,258 | 421 |
-| **B/LB** (5,744) | 9 | 2,041 | **3,694** |
+| **P/LP** (12,845) | **9,698** | 3,129 | 18 |
+| **VUS** (4,083) | 403 | 3,226 | 454 |
+| **B/LB** (5,744) | 8 | 1,424 | **4,312** |
 
 - **Precision for P/LP: 95.9%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel
   agrees. Most of the rest are expert-panel VUS rather than benign variants.
-- **Sensitivity for P/LP: 75.5%** overall, **93.8%** for truncating variants, 42.2% for missense.
-- **Benign variants called B/LB: 64.3%** (71.2% on the 2★ sample).
-- **Serious errors are rare:** out of 18,589 variants, 7 pathogenic variants were called benign and 9 benign variants were called pathogenic.
+- **Sensitivity for P/LP: 75.5%** overall, **93.7%** for truncating variants, 42.4% for missense.
+- **Benign variants called B/LB: 75.1%** (71.6% on the 2★ sample).
+- **Serious errors are rare:** out of 18,589 variants, 18 pathogenic variants were called benign and 8 benign variants
+  were called pathogenic.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
 Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
@@ -178,6 +182,31 @@ alleles have common healthy carriers), raised benign→B/LB from 51.3% to **63.2
 no longer offsets a SpliceAI BP4), and 5 expert-panel P/LP calls of 12,845 became VUS.
 Two alternatives were rejected: the recessive cut-off for genes with both dominant and recessive disorders recovered
 4 of those 5 but lost 494 correct benign calls, and dropping PM2 next to BP7 gained more but added 3 pathogenic→benign errors.
+
+**Gene-specific rules (ClinGen VCEPs).** For 91 genes, BA1, BS1 and PM2 use the cut-offs of the released ClinGen
+expert-panel specifications instead of the generic ones: BA1 at 0.05% for the RASopathy genes, 0.1% for TP53 and
+the cardiomyopathy genes, 1.5% for PAH, and so on. The table was built from the ClinGen Criteria Specification
+Registry (CSpec), and `validation/vcep/check_table.py` checks every value against the registry's text (a deliberately
+wrong value, a % slip and a wrong version were all caught). Most panels set BA1/BS1 on gnomAD's *filtering* allele
+frequency (FAF), the 95% lower bound that ignores variants seen once or twice in a small population. VEP reports
+only frequencies, so the FAF is estimated from each population's allele number. On the expert-panel set,
+benign→B/LB rose from 64.3% to **75.1%** (missense 48.2% to 65.1%), with sensitivity and precision unchanged.
+
+Two parts of the specifications were left out after validation:
+- ENIGMA's BRCA1/2 BS1_Supporting is set on gnomAD's non-cancer subset. gnomAD v4 as annotated here includes
+  cancer cohorts, and the rule fired on 34 pathogenic BRCA variants.
+- Moderate-strength PM2 (LDLR, the mitochondrial-disease genes) comes with gene-specific limits on PP3 that are not
+  implemented here. Combined with the generic REVEL calibration it called 49 expert-panel VUS in LDLR likely
+  pathogenic, so PM2 stays at Supporting, with the panel's cut-off.
+
+The cost is 11 more expert-panel pathogenic variants called benign (7 to 18). Most are common hypomorphic or founder
+alleles in recessive genes that the panels handle case by case: GAA c.-32-13T>G (0.74%, the commonest adult Pompe
+allele), HBB c.92+5G>C (a β-thalassaemia allele, popmax 0.75%), CAPN3 c.1746-20C>G, SGCA p.Ala107Val.
+DNM2 p.Arg465Trp gets BS1 from 2 gnomAD alleles, because the DNM2 specification sets BS1 at a FAF of 1.5 × 10⁻⁷.
+In a real report these variants are shown with the expert-panel classification (see above), but a new variant with
+the same profile would not be. The gain is partly circular: 68% of the expert-panel benign variants are in VCEP genes
+and were classified by those same panels. The 2★ sample, with only 147 benign variants in VCEP genes, moved from
+71.2% to 71.6%. `wesinterp classify --no-vcep` turns the gene-specific rules off.
 
 **Repeats (PM4/BP3).** ACMG gives PM4 only to in-frame indels outside repeats. A reference-based tandem-repeat check
 moves in-frame indels in poly-Ala/Gln/Pro tracts (FOXG1, MECP2, CDH1, …) from PM4 to BP3: PM4 precision went from
@@ -274,7 +303,7 @@ The results cover HG002's 64,620 variants:
 
 ### Tests
 
-The CI runs on every push: 110 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 116 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
@@ -338,7 +367,9 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 8 GB (with m
 - No structural-variant, mitochondrial or repeat-expansion analysis.
 - SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.
 - SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
-- ACMG thresholds are generic; gene-specific ClinGen VCEP rules are not applied.
+- Gene-specific ClinGen VCEP rules are applied only to allele frequency (BA1, BS1, PM2; 91 genes). Their changes to
+  PVS1, PP3, PM1 and other criteria are not, and the filtering allele frequency is estimated rather than read from
+  gnomAD.
 - Trio mode is command-line only and needs the parents' gVCFs from this pipeline. De novo calls are candidates, not
   confirmed (no PS2), and segregation in larger families (PP1) is not scored.
 

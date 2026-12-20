@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import unquote
 
-from .config import POPMAX_POPULATIONS
+from .config import GNOMAD_AN, POPMAX_POPULATIONS
 from .models import Variant
 
 
@@ -36,7 +37,47 @@ def csq_fields_from_header(description: str) -> list[str]:
     return m.group(1).strip().split("|")
 
 
+def _poisson_cdf(k: int, lam: float) -> float:
+    term = total = math.exp(-lam)
+    for i in range(1, k + 1):
+        term *= lam / i
+        total += term
+    return total
+
+
+def faf95(ac: int, an: int) -> float:
+    """gnomAD filtering allele frequency: the highest true AF at which `ac` or more alleles would still be seen in
+    `an` with probability 0.05 (one-sided 95% lower bound of a Poisson). 0 for ac = 0."""
+    if ac <= 0 or an <= 0:
+        return 0.0
+    if ac > 50:                         # Wilson-Hilferty approximation (exp(-lambda) underflows for large counts)
+        return ac * (1 - 1 / (9 * ac) - 1.6449 / (3 * math.sqrt(ac))) ** 3 / an
+    lo, hi = 0.0, ac + 10 * math.sqrt(ac) + 10
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if _poisson_cdf(ac - 1, mid) > 0.95:
+            lo = mid
+        else:
+            hi = mid
+    return lo / an
+
+
+def gnomad_counts(csq: dict[str, str]) -> tuple[float | None, int | None]:
+    """(popmax filtering AF, allele count over the continental populations) estimated from VEP's per-population
+    AFs and the typical allele numbers in config.GNOMAD_AN. Allele count is the larger of exomes and genomes."""
+    fafs, counts = [], {}
+    for (src, pop), an in GNOMAD_AN.items():
+        af = _max_float(csq.get(f"gnomAD{src}_{pop}_AF"))
+        if af is None:
+            continue
+        ac = max(1, round(af * an)) if af > 0 else 0
+        fafs.append(faf95(ac, an))
+        counts[src] = counts.get(src, 0) + ac
+    return (max(fafs) if fafs else None), (max(counts.values()) if counts else None)
+
+
 def variant_from_csq(chrom: str, pos: int, ref: str, alt: str, genotype: str, csq: dict[str, str]) -> Variant:
+    popmax_faf, gnomad_ac = gnomad_counts(csq)
     popmax_values = [
         _max_float(csq.get(f"gnomAD{src}_{pop}_AF"))
         for src in ("e", "g") for pop in POPMAX_POPULATIONS
@@ -54,6 +95,7 @@ def variant_from_csq(chrom: str, pos: int, ref: str, alt: str, genotype: str, cs
         exon=csq.get("EXON", ""),
         popmax_af=max(popmax_values) if popmax_values else (max(overall) if overall else None),
         gnomad_af=max(overall) if overall else None,
+        popmax_faf=popmax_faf, gnomad_ac=gnomad_ac,
         revel=_max_float(csq.get("REVEL")),
         am_class=csq.get("am_class", ""),
         am_score=_max_float(csq.get("am_pathogenicity")),

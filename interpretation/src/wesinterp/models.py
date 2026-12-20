@@ -34,6 +34,8 @@ class Variant:
     exon: str = ""                          # "5/12" = exon 5 of 12
     popmax_af: float | None = None          # highest continental gnomAD AF; None = absent from gnomAD
     gnomad_af: float | None = None          # overall gnomAD exomes AF
+    popmax_faf: float | None = None         # highest continental filtering AF (95% lower bound), estimated
+    gnomad_ac: int | None = None            # estimated allele count over continental populations (max of e/g)
     revel: float | None = None
     am_class: str = ""
     am_score: float | None = None

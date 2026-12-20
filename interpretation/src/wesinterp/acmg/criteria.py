@@ -16,6 +16,7 @@ from ..clinvar_index import parse_missense
 from ..config import BA1_EXCEPTIONS, DEFAULT_THRESHOLDS, FUNCTIONAL_REPEAT_GENES, Thresholds
 from ..models import Evidence, Variant
 from ..resources import ClinVarProteinIndex
+from .vcep import VCEP_RULES, GeneRule
 
 LOF_CONSEQUENCES = {"stop_gained", "frameshift_variant", "splice_acceptor_variant", "splice_donor_variant"}
 INFRAME_CONSEQUENCES = {"inframe_insertion", "inframe_deletion", "stop_lost"}
@@ -33,6 +34,7 @@ class Context:
     # gene -> residue -> keys of benign missense variants; None = not loaded, which disables PM1
     clinvar_benign_missense: dict[str, dict[int, set[str]]] | None = None
     thresholds: Thresholds = DEFAULT_THRESHOLDS
+    vcep: dict[str, GeneRule] = field(default_factory=lambda: dict(VCEP_RULES))   # gene -> ClinGen VCEP rule
 
     def bs1_threshold(self, gene: str) -> tuple[float, str]:
         """BS1 allele-frequency cut-off for a gene, based on its known inheritance modes."""
@@ -235,12 +237,40 @@ def pm1(v: Variant, ctx: Context) -> Evidence | None:
 def pm2(v: Variant, ctx: Context) -> Evidence | None:
     """Absent or extremely rare in gnomAD. Supporting strength per ClinGen SVI (2020), with an inheritance-aware
     cut-off scaled to gnomAD v4 (see config.Thresholds.pm2_af)."""
+    rule = ctx.vcep.get(v.gene)
+    if rule and rule.pm2:
+        return _pm2_vcep(v, rule)
     if v.popmax_af is None:
         return Evidence("PM2", "Supporting", "absent from gnomAD")
     cutoff, basis = ctx.pm2_threshold(v.gene)
     if v.popmax_af < cutoff:
         return Evidence("PM2", "Supporting", f"gnomAD popmax AF {v.popmax_af:.2e} < {cutoff:g} ({basis})")
     return None
+
+
+def _pm2_vcep(v: Variant, rule: GeneRule) -> Evidence | None:
+    """PM2 with a ClinGen VCEP's own cut-off, always at Supporting strength (ClinGen SVI 2020). A few
+    specifications allow Moderate (LDLR, the mitochondrial-disease genes), but pair it with gene-specific limits on
+    PP3 and PM1 that are not implemented here: Moderate PM2 with the generic REVEL calibration made 49
+    expert-panel VUS in LDLR likely pathogenic in validation."""
+    if v.popmax_af is None:
+        return Evidence("PM2", "Supporting", f"absent from gnomAD ({rule.source})")
+    if rule.pm2 == "absent":
+        return None
+    if rule.pm2 == "ac1":
+        if v.gnomad_ac is not None and v.gnomad_ac <= 1:
+            return Evidence("PM2", "Supporting", f"a single allele in gnomAD ({rule.source})")
+        return None
+    af = v.gnomad_af if rule.pm2_af == "total" else v.popmax_af
+    cutoff = float(rule.pm2)
+    if af is not None and af < cutoff:
+        return Evidence("PM2", "Supporting", f"gnomAD {rule.pm2_af} AF {af:.2e} < {cutoff:g} ({rule.source})")
+    return None
+
+
+def _faf(v: Variant) -> float | None:
+    """Popmax filtering AF, or the AF itself when the FAF was not estimated (variants not read from VEP)."""
+    return v.popmax_faf if v.popmax_faf is not None else v.popmax_af
 
 
 def _inframe_indel(v: Variant) -> bool:
@@ -324,7 +354,14 @@ def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
 # ---------------------------------------------------------------- benign
 
 def ba1(v: Variant, ctx: Context) -> Evidence | None:
-    """Allele frequency > 5% in a continental population: stand-alone benign."""
+    """Allele frequency > 5% in a continental population: stand-alone benign. Genes with a ClinGen VCEP rule use
+    its cut-off on the filtering allele frequency instead."""
+    rule = ctx.vcep.get(v.gene)
+    if rule and rule.ba1 is not None:
+        faf = _faf(v)
+        if faf is not None and faf >= rule.ba1 and not ba1_exception(v):
+            return Evidence("BA1", "StandAlone", f"gnomAD popmax filtering AF {faf:.2e} >= {rule.ba1:g} ({rule.source})")
+        return None
     if v.popmax_af is not None and v.popmax_af > ctx.thresholds.ba1_af and not ba1_exception(v):
         return Evidence("BA1", "StandAlone", f"gnomAD popmax AF {v.popmax_af:.3f} > {ctx.thresholds.ba1_af}")
     return None
@@ -332,9 +369,20 @@ def ba1(v: Variant, ctx: Context) -> Evidence | None:
 
 def bs1(v: Variant, ctx: Context) -> Evidence | None:
     """Allele frequency greater than expected for the disorder (inheritance-aware; not applied with BA1)."""
-    cutoff, basis = ctx.bs1_threshold(v.gene)
     if ba1_exception(v):
         return None
+    rule = ctx.vcep.get(v.gene)
+    if rule and rule.bs1 is not None:
+        faf = _faf(v)
+        if faf is None or (rule.ba1 is not None and faf >= rule.ba1):
+            return None
+        if faf >= rule.bs1:
+            return Evidence("BS1", "Strong", f"gnomAD popmax filtering AF {faf:.2e} >= {rule.bs1:g} ({rule.source})")
+        if rule.bs1_supporting is not None and faf >= rule.bs1_supporting:
+            return Evidence("BS1", "Supporting", f"gnomAD popmax filtering AF {faf:.2e} >= {rule.bs1_supporting:g} "
+                                                 f"({rule.source})")
+        return None
+    cutoff, basis = ctx.bs1_threshold(v.gene)
     if v.popmax_af is not None and cutoff < v.popmax_af <= ctx.thresholds.ba1_af:
         return Evidence("BS1", "Strong", f"gnomAD popmax AF {v.popmax_af:.4f} > {cutoff} ({basis})")
     return None
