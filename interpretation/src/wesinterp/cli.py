@@ -142,8 +142,8 @@ def _apply_trio(args, results, ctx, patient_terms, annotations, ontology) -> dic
             return cache[gene]
     counts = T.apply_trio(results, sites, args.sex or "", ctx.gene_modes, fits)
     qc = T.mendelian_qc(sites)
-    pm6 = sum(any(e.code == "PM6" for e in r.evidence) for r in results)
-    pm3 = sum(any(e.code == "PM3" for e in r.evidence) for r in results)
+    pm6 = len({r.variant.key for r in results if any(e.code == "PM6" for e in r.evidence)})   # variant sites
+    pm3 = len({r.variant.key for r in results if any(e.code == "PM3" for e in r.evidence)})
     print(f"  trio: {dict(counts)}; PM6 {pm6}, PM3 {pm3}; Mendelian errors {qc['mendelian_errors']} of "
           f"{qc['sites']} confident sites", file=sys.stderr)
     return {"proband": args.proband, "father": args.father, "mother": args.mother,

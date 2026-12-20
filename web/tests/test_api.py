@@ -69,6 +69,11 @@ def test_hpo_search(client):
     ({"mode": "vcf", "sample_id": "S1"}, {}, "Upload a VCF"),
     ({"mode": "fastq", "sample_id": "S1"}, {"fastq_1": ("r1.fq.gz", b"x")}, "both FASTQ"),
     ({"mode": "bam", "sample_id": "S1"}, {}, "mode must be"),
+    ({"mode": "vcf", "sample_id": "S1", "father_id": "F1"}, {"vcf": ("a.vcf", b"x")}, "both the father"),
+    ({"mode": "vcf", "sample_id": "S1", "father_id": "F1", "mother_id": "F1"}, {"vcf": ("a.vcf", b"x")}, "must differ"),
+    ({"mode": "vcf", "sample_id": "S1", "father_id": "F 1", "mother_id": "M1"}, {"vcf": ("a.vcf", b"x")}, "Parent sample"),
+    ({"mode": "fastq", "sample_id": "S1", "father_id": "F1", "mother_id": "M1"},
+     {"fastq_1": ("r1.fq.gz", b"x"), "fastq_2": ("r2.fq.gz", b"x")}, "joint VCF"),
 ])
 def test_validation(client, data, files, msg):
     r = client.post("/api/jobs", data=data, files=files)
@@ -86,6 +91,16 @@ def test_job_lifecycle_and_results_filter(client):
     assert res["class_counts"] == {"Uncertain significance": 2}           # counts cover hidden records too
     assert len(client.get(f"/api/jobs/{job['id']}/results", params={"all": True}).json()["variants"]) == 2
     assert client.get(f"/api/jobs/{job['id']}/report.pdf").content.startswith(b"%PDF")
+
+
+def test_trio_job_records_parents(client):
+    r = client.post("/api/jobs", data={"mode": "vcf", "sample_id": "KID", "father_id": "DAD", "mother_id": "MUM"},
+                    files={"vcf": ("a.vcf", b"##fileformat=VCFv4.2\n")})
+    assert r.status_code == 201
+    job = _wait(client, r.json()["id"])
+    assert job["trio"] == {"father": "DAD", "mother": "MUM"}
+    r = client.post("/api/jobs", data={"mode": "vcf", "sample_id": "S1"}, files={"vcf": ("a.vcf", b"x")})
+    assert _wait(client, r.json()["id"])["trio"] is None
 
 
 def test_failed_job_records_error(client):

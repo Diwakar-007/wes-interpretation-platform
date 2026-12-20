@@ -3,12 +3,13 @@
   cf0000000001  DEMO_CF             the web app's demo VCF (CFTR p.Phe508del homozygous + 3 known variants)
   b60020000001  HG002               real GIAB HG002 exome from this pipeline (healthy donor, no phenotype)
   5c1a00000001  HG002_SPIKED_SCN1A  HG002 + one spiked ClinVar-pathogenic SCN1A nonsense variant, Dravet-like HPO
+  7a1000000001  HG002 (trio)        HG002 with parents HG003/HG004 from the joint trio VCF (inheritance, de novo, QC)
 
 Each becomes a job folder (job.json, output/result.acmg.json, report.pdf/html, result.acmg.tsv) under
 $WES_DATA/deploy/examples/jobs, using the web app's own code paths. For HG002 only the spiked record is
 newly annotated (with the web app's VEP command); it is merged into the pipeline's existing VEP output.
 
-Usage (wesapp env):  python deploy/static/make_examples.py [demo] [hg002] [spiked]
+Usage (wesapp env):  python deploy/static/make_examples.py [demo] [hg002] [spiked] [trio]
 """
 
 from __future__ import annotations
@@ -65,7 +66,13 @@ JOBS = {
                              f"developmental plateau and unsteady gait. [Showcase: {GIAB_NOTE} One ClinVar-pathogenic "
                              "SCN1A nonsense variant was added to test phenotype-driven ranking.]",
                "hpo_terms": "HP:0011172,HP:0032794,HP:0002133,HP:0001263,HP:0001251"},
+    "trio": {"id": "7a1000000001", "mode": "vcf", "sample_id": "HG002", "sex": "Male",
+             "indication": "Real GIAB Ashkenazi trio: HG002 (son) with HG003 (father) and HG004 (mother), each exome "
+                           "processed by this pipeline and jointly genotyped (scripts/trio_genotype.sh). Healthy "
+                           "family, no phenotype: shows inheritance labels, de novo filtering and Mendelian QC.",
+             "hpo_terms": ""},
 }
+TRIO_VCF = C.DATA / "validation" / "trio" / "giab_trio.vcf.gz"
 # SCN1A p.Arg1245Ter, ClinVar VCV000167639 (Pathogenic, multiple submitters, no conflicts)
 SPIKE = "chr2\t166012255\t.\tG\tA\t612.64\tPASS\t.\tGT:AD:DP:GQ:PL\t0/1:21,19:40:99:620,0,650\n"
 
@@ -131,9 +138,21 @@ def build_spiked() -> None:
     write_job(job, t0)
 
 
+def build_trio() -> None:
+    """HG002's pipeline VEP output with the joint GIAB trio VCF, through the web runner's trio path."""
+    job, t0 = JOBS["trio"], time.time()
+    work, o, log = fresh(job)
+    if not TRIO_VCF.exists():
+        raise SystemExit(f"{TRIO_VCF} not found: run scripts/trio_genotype.sh first (see README, Trio mode)")
+    (job_dir(job["id"]) / "input" / "trio.json").write_text(json.dumps({"father": "HG003", "mother": "HG004"}))
+    classify_and_report(job, RUN / "vcf" / "HG002.vep.vcf.gz", o, log, progress, sample_dir=RUN,
+                        spliceai=hg002_spliceai(), trio=(TRIO_VCF, "HG002", "HG003", "HG004"))
+    write_job(job, t0)
+
+
 if __name__ == "__main__":
-    wanted = sys.argv[1:] or ["demo", "hg002", "spiked"]
+    wanted = sys.argv[1:] or ["demo", "hg002", "spiked", "trio"]
     for name in wanted:
         print(f"== {name} ({JOBS[name]['id']})", flush=True)
-        {"demo": build_demo, "hg002": build_hg002, "spiked": build_spiked}[name]()
+        {"demo": build_demo, "hg002": build_hg002, "spiked": build_spiked, "trio": build_trio}[name]()
     print(f"examples in {EXAMPLES / 'jobs'}")

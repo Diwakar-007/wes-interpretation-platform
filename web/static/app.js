@@ -186,7 +186,15 @@ function renderNew() {
     </label>`;
   function renderFiles() {
     files.innerHTML = state.mode === "vcf"
-      ? `<span class="field-label">VCF file</span>${drop("vcf", "Drop a VCF here or click to browse", ".vcf,.gz,.bgz", "GRCh38 · .vcf or .vcf.gz · single sample")}`
+      ? `<span class="field-label">VCF file</span>${drop("vcf", "Drop a VCF here or click to browse", ".vcf,.gz,.bgz", "GRCh38 · .vcf or .vcf.gz · single sample, or a joint trio VCF")}
+         <details style="margin-top:10px">
+           <summary>Trio analysis (optional)</summary>
+           <div class="row" style="margin-top:8px">
+             <label class="field"><span>Father sample ID</span><input type="text" name="father_id" maxlength="40" autocomplete="off" placeholder="as in the VCF header"></label>
+             <label class="field"><span>Mother sample ID</span><input type="text" name="mother_id" maxlength="40" autocomplete="off" placeholder="as in the VCF header"></label>
+           </div>
+           <div class="hint">Upload one jointly genotyped VCF holding all three people. The Sample ID below must be the child's sample name in that VCF. Leave both blank for a single-sample analysis.</div>
+         </details>`
       : `<span class="field-label">Paired-end FASTQ</span>
          <div class="row">${drop("fastq_1", "Read 1 (R1)", ".gz,.fastq,.fq", ".fastq.gz")}${drop("fastq_2", "Read 2 (R2)", ".gz,.fastq,.fq", ".fastq.gz")}</div>
          <div style="margin-top:10px">${drop("bed", "Capture targets BED (optional)", ".bed", "Exome kit target regions. Without it, the chr21 demo region is used.")}</div>
@@ -260,6 +268,7 @@ function renderNew() {
     fd.append("mode", state.mode);
     ["sample_id", "sex", "indication"].forEach(n => fd.append(n, form.elements[n].value.trim()));
     fd.append("hpo_terms", state.terms.map(t => t.id).join(","));
+    if (state.mode === "vcf") ["father_id", "mother_id"].forEach(n => { const el = form.elements[n]; if (el && el.value.trim()) fd.append(n, el.value.trim()); });
     const names = state.mode === "vcf" ? ["vcf"] : ["fastq_1", "fastq_2", "bed"];
     names.forEach(n => { const f = form.querySelector(`input[name=${n}]`)?.files[0]; if (f) fd.append(n, f); });
     btn.disabled = true;
@@ -467,6 +476,7 @@ function renderResults(job, data, headerHtml) {
     <div class="row" style="margin-top:14px">
       ${CLASS_ORDER.map(c => `<div class="card" style="padding:12px 14px"><div style="font-size:1.5rem;font-weight:700">${(counts[c] || 0).toLocaleString()}</div>${badge(c)}</div>`).join("")}
     </div>
+    ${data.trio ? trioCard(data.trio) : ""}
     ${(data.patient_terms || []).length ? `<div class="chips" style="margin-top:14px">${data.patient_terms.map(t => `<span class="chip" style="padding-right:10px">${esc(t.name)} <span class="mono">${esc(t.id)}</span></span>`).join("")}</div>` : ""}
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="cand" aria-selected="true">Candidate genes (${(data.candidates || []).length})</button>
@@ -487,6 +497,25 @@ function renderResults(job, data, headerHtml) {
   show("cand");
 }
 
+const INH_ORDER = ["de novo", "paternal", "maternal", "both parents", "Mendelian error", "unknown"];
+function trioCard(t) {
+  const inh = t.inheritance || {};
+  const rate = t.mendelian_error_rate;
+  const qcBad = rate != null && rate > 0.02;
+  return `<div class="card" style="margin-top:14px;padding:12px 14px">
+    <b>Trio analysis</b> <span class="muted">· proband ${esc(t.proband)}, father ${esc(t.father)}, mother ${esc(t.mother)}</span>
+    <div class="muted" style="font-size:12px;margin-top:4px">Inheritance of the child's variant sites:</div>
+    <div style="margin-top:2px;display:flex;gap:6px 22px;flex-wrap:wrap">
+      ${INH_ORDER.filter(k => inh[k]).map(k => `<span><b>${inh[k].toLocaleString()}</b> ${esc(k)}</span>`).join("")}
+    </div>
+    <div class="muted" style="font-size:12px;margin-top:6px">
+      PM6 (assumed de novo) added to ${t.pm6} variant(s), PM3 (in trans with a pathogenic variant) to ${t.pm3}.
+      ${rate != null ? `Mendelian errors: ${t.mendelian_errors.toLocaleString()} of ${t.sites.toLocaleString()} confident sites (${(100 * rate).toFixed(2)}%)` : "Mendelian error rate not available"}${qcBad ? ` <b style="color:var(--p)">⚠ above 2%: check the sample IDs and that this is a real trio.</b>` : "."}
+      ${t.phenotype_used ? "" : " No phenotype given: PM6 needs a phenotype that fits the gene, so it was not applied."}
+    </div></div>`;
+}
+const inhTag = v => v.inheritance ? `<span class="muted" style="font-size:11px" title="${esc(v.inheritance_note || "")}">${v.inheritance === "de novo" ? "<b>de novo</b>" : esc(v.inheritance)}</span>` : "";
+
 function renderCandidates(el, data) {
   const cands = data.candidates || [];
   const byKey = new Map(data.variants.map(v => [`${vkey(v)}|${v.gene}`, v]));
@@ -503,7 +532,7 @@ function renderCandidates(el, data) {
                         : `<span class="muted" title="No phenotype terms were given">n/a</span>`}</td>
         <td>${esc((c.inheritance || []).join("/") || "?")}</td>
         <td class="muted" style="max-width:200px">${esc(c.inheritance_fit)}</td>
-        <td>${vs.map(v => `<div><a href="#" data-v="${esc(vkey(v))}|${esc(v.gene)}">${esc(v.hgvsp || v.hgvsc || vkey(v))}</a> ${badge(v.classification)} <span class="muted">${zygosity(v.genotype)}</span>${variantNotes(v, data._job)}</div>`).join("")}</td>
+        <td>${vs.map(v => `<div><a href="#" data-v="${esc(vkey(v))}|${esc(v.gene)}">${esc(v.hgvsp || v.hgvsc || vkey(v))}</a> ${badge(v.classification)} <span class="muted">${zygosity(v.genotype)}</span> ${inhTag(v)}${variantNotes(v, data._job)}</div>`).join("")}</td>
       </tr>`;
     }).join("")}</tbody></table></div></div>`;
   el.querySelectorAll("a[data-v]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); openVariant(byKey.get(a.dataset.v), data); }));
@@ -534,12 +563,12 @@ function renderVariantTable(el, data) {
   const PAGE = 50;
   el.innerHTML = `
     <div class="toolbar">
-      <input type="text" id="vq" placeholder="Search gene, HGVS, rsID…">
+      <input type="text" id="vq" placeholder="Search gene, HGVS, rsID${data.trio ? ", inheritance (e.g. de novo)" : ""}…">
       ${CLASS_ORDER.map(c => `<button class="filter-chip" data-cls="${c}" aria-pressed="${st.classes.has(c)}">${SHORT[c]}</button>`).join("")}
     </div>
     <div class="card" style="padding:0"><div class="table-wrap"><table>
       <thead><tr>
-        <th class="sortable" data-sort="gene">Gene</th><th>Variant</th><th>Consequence</th><th>Zygosity</th>
+        <th class="sortable" data-sort="gene">Gene</th><th>Variant</th><th>Consequence</th><th>Zygosity</th>${data.trio ? `<th class="sortable" data-sort="inh">Inheritance</th>` : ""}
         <th class="sortable" data-sort="af">gnomAD AF</th><th class="sortable" data-sort="revel">REVEL</th><th>ClinVar</th>
         <th>ACMG criteria</th><th class="sortable" data-sort="class">Class</th></tr></thead>
       <tbody id="vbody"></tbody></table></div></div>
@@ -550,11 +579,13 @@ function renderVariantTable(el, data) {
     af: (a, b) => (a.popmax_af ?? -1) - (b.popmax_af ?? -1),
     revel: (a, b) => (b.revel ?? -1) - (a.revel ?? -1),
     class: (a, b) => CLASS_ORDER.indexOf(a.classification) - CLASS_ORDER.indexOf(b.classification) || b.points - a.points,
+    inh: (a, b) => (INH_ORDER.indexOf(a.inheritance) >>> 0) - (INH_ORDER.indexOf(b.inheritance) >>> 0),
   };
+  const ncol = data.trio ? 10 : 9;
   const draw = () => {
     const q = st.q.toLowerCase();
     let rows = data.variants.filter(v => st.classes.has(v.classification) &&
-      (!q || [v.gene, v.hgvsc, v.hgvsp, v.rsid, vkey(v)].some(x => String(x || "").toLowerCase().includes(q))));
+      (!q || [v.gene, v.hgvsc, v.hgvsp, v.rsid, vkey(v), v.inheritance].some(x => String(x || "").toLowerCase().includes(q))));
     rows.sort((a, b) => st.dir * sorters[st.sort](a, b));
     const pages = Math.max(1, Math.ceil(rows.length / PAGE)); st.page = Math.min(st.page, pages - 1);
     const slice = rows.slice(st.page * PAGE, st.page * PAGE + PAGE);
@@ -562,11 +593,11 @@ function renderVariantTable(el, data) {
       <td class="gene">${esc(v.gene || "-")}</td>
       <td><div>${esc(v.hgvsp || v.hgvsc || "")}</div><div class="muted mono" style="font-size:11px">${esc(vkey(v))}</div></td>
       <td>${esc((v.consequence || []).join(", ").replaceAll("_", " "))}</td>
-      <td>${zygosity(v.genotype)}${xHetInMale(v, data._job) ? variantNotes({ ...v, clinvar_concordance: "" }, data._job) : ""}</td><td>${fmtAF(v.popmax_af)}</td><td>${v.revel ?? "-"}</td>
+      <td>${zygosity(v.genotype)}${xHetInMale(v, data._job) ? variantNotes({ ...v, clinvar_concordance: "" }, data._job) : ""}</td>${data.trio ? `<td>${inhTag(v) || '<span class="muted">-</span>'}</td>` : ""}<td>${fmtAF(v.popmax_af)}</td><td>${v.revel ?? "-"}</td>
       <td style="max-width:150px">${esc((v.clinvar_sig || "").replaceAll("_", " ")) || '<span class="muted">-</span>'}</td>
       <td>${(v.evidence || []).map(e => `<span class="crit ${e.points < 0 ? "ben" : "path"}">${esc(e.code)}</span>`).join("") || '<span class="muted">none</span>'}</td>
       <td>${badge(v.classification)}</td></tr>`).join("")
-      : `<tr><td colspan="9" class="empty">No variants match these filters.</td></tr>`;
+      : `<tr><td colspan="${ncol}" class="empty">No variants match these filters.</td></tr>`;
     $("#vcount").textContent = `${rows.length} variants · page ${st.page + 1} of ${pages}`;
     $("#prev").disabled = st.page === 0; $("#next").disabled = st.page >= pages - 1;
     $("#vbody").querySelectorAll("tr[data-i]").forEach(tr => tr.addEventListener("click", () => openVariant(rows[+tr.dataset.i], data)));

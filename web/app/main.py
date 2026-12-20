@@ -82,6 +82,8 @@ def _public(job: dict) -> dict:
     out = dict(job)
     out["hpo_terms"] = [t for t in job["hpo_terms"].split(",") if t]
     out["has_report"] = (job_dir(job["id"]) / "output" / "report.pdf").exists()
+    trio = job_dir(job["id"]) / "input" / "trio.json"
+    out["trio"] = json.loads(trio.read_text()) if trio.exists() else None
     return out
 
 
@@ -192,9 +194,22 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
         fastq_1: UploadFile | None = File(None),
         fastq_2: UploadFile | None = File(None),
         bed: UploadFile | None = File(None),
+        father_id: str = Form(""),
+        mother_id: str = Form(""),
     ):
         if mode not in ("vcf", "fastq"):
             raise HTTPException(400, "mode must be 'vcf' or 'fastq'")
+        father_id, mother_id = father_id.strip(), mother_id.strip()
+        trio = bool(father_id or mother_id)
+        if trio:
+            if mode != "vcf":
+                raise HTTPException(400, "Trio analysis needs a joint VCF of the three samples (VCF input)")
+            if not (father_id and mother_id):
+                raise HTTPException(400, "Trio analysis: give both the father's and the mother's sample IDs")
+            if not (SAMPLE_RE.match(father_id) and SAMPLE_RE.match(mother_id)):
+                raise HTTPException(400, "Parent sample IDs: 1-40 letters, digits, '_' or '-'")
+            if len({sample_id, father_id, mother_id}) < 3:
+                raise HTTPException(400, "Trio analysis: the three sample IDs must differ")
         if public and mode == "fastq":
             raise HTTPException(403, "FASTQ analysis is not available on the hosted demo. "
                                      "Run the pipeline locally (see the GitHub README).")
@@ -221,6 +236,8 @@ def create_app(runner: Runner = run_job, db_path: Path | None = None,
                 store.delete(job["id"])
                 raise HTTPException(413, f"The VCF is larger than {C.MAX_VCF_MB} MB. Compress it (.vcf.gz) "
                                          "or keep only exonic variants.") from None
+            if trio:
+                (inp / "trio.json").write_text(json.dumps({"father": father_id, "mother": mother_id}))
         else:
             _save_upload(fastq_1, inp / "R1.fastq.gz")
             _save_upload(fastq_2, inp / "R2.fastq.gz")

@@ -109,7 +109,10 @@ wesinterp classify --vcf proband.vep.vcf.gz ... --sex Male \
     --trio trio.vcf.gz --proband HG002 --father HG003 --mother HG004
 ```
 
-Trio mode is available from the command line. The web app still analyses single samples.
+In the web app, upload the joint trio VCF and open "Trio analysis" to enter the father's and mother's sample IDs (the
+Sample ID field is the child's). The app checks that all three names are in the VCF header and annotates only the child's
+variant sites. The results page then shows the inheritance counts, the Mendelian-error rate (flagged above 2%), and an
+inheritance column you can sort and search ("de novo"). The showcase includes the GIAB Ashkenazi trio as an example.
 
 ## Validation
 
@@ -286,8 +289,8 @@ The results cover HG002's 64,620 variants:
 | From both parents | 31,602 |
 | Maternal | 11,855 |
 | Paternal | 11,303 |
-| Unknown: low parental coverage, or proband genotype not confident in the joint call | 9,776 |
-| Mendelian error | 54 |
+| Unknown: low parental coverage, or proband genotype not confident in the joint call | 9,774 |
+| Mendelian error | 56 |
 | De novo | 30 |
 
 - **Mendelian consistency.** 186 errors in 58,833 confident autosomal sites (0.32%). This includes sites called

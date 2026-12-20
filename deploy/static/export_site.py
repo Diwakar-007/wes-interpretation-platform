@@ -33,6 +33,10 @@ EXAMPLES = [
      "title": "A healthy person's exome (GIAB HG002)",
      "text": "Processed from raw FASTQ by the GATK pipeline. What a real exome looks like: about 100k variants, "
              "a handful of heterozygous carrier findings, nothing that explains a disease."},
+    {"id": "7a1000000001", "kicker": "Real family · trio",
+     "title": "A parent–child trio (GIAB Ashkenazi family)",
+     "text": "HG002 analysed with both parents' exomes: every variant labelled as inherited from the father, the "
+             "mother, both, or de novo, with a Mendelian-error check that the three samples really are a family."},
     {"id": "cf0000000001", "kicker": "Small demo",
      "title": "Cystic fibrosis demo case",
      "text": "Homozygous CFTR p.Phe508del with recurrent chest infections and elevated sweat chloride, plus three "

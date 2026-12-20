@@ -194,4 +194,5 @@ def apply_trio(results: list[Classification], sites: dict[str, TrioSite], sex: s
             strength = "Moderate" if before[id(w)] == "Pathogenic" else "Supporting"
             _reclassify(r, Evidence("PM3", strength, f"in trans (one allele from each parent) with "
                                                      f"{w.variant.hgvsp or w.variant.hgvsc} ({before[id(w)]})"))
-    return Counter(r.variant.inheritance for r in results)
+    # one count per variant site: a variant annotated on several overlapping genes is one record per gene
+    return Counter(inh for _, inh in {(r.variant.key, r.variant.inheritance) for r in results})

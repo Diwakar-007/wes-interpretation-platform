@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import json
 import os
 import re
 import shutil
@@ -123,8 +124,10 @@ def run_spliceai(vep_vcf: Path, work: Path, log: Path) -> Path:
 
 def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress: Progress,
                         sample_dir: Path | None = None, qc_sample: str | None = None,
-                        spliceai: Path | None = None, cnv: tuple[Path, Path] | None = None) -> None:
-    """cnv: (calls, qc) from cnv/exomedepth_call.R, classified together with the small variants."""
+                        spliceai: Path | None = None, cnv: tuple[Path, Path] | None = None,
+                        trio: tuple[Path, str, str, str] | None = None) -> None:
+    """cnv: (calls, qc) from cnv/exomedepth_call.R, classified together with the small variants.
+    trio: (joint VCF, proband, father, mother) sample names, for inheritance, PM6 and PM3."""
     progress("ACMG classification and gene ranking", 0.85)
     cmd = ["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
            "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
@@ -135,6 +138,10 @@ def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress
     if cnv:
         cmd += ["--cnv", cnv[0], "--cnv-qc", cnv[1], "--cnv-targets", C.CNV_TARGETS, "--cnv-out", out / "cnv.tsv",
                 "--sex", job["sex"] or ""]
+    if trio:
+        cmd += ["--trio", trio[0], "--proband", trio[1], "--father", trio[2], "--mother", trio[3]]
+        if not cnv:
+            cmd += ["--sex", job["sex"] or ""]
     _run(cmd, log, C.APP_ENV)
     progress("Generating report", 0.95)
     cmd = ["wesinterp", "report", "--json", out / "result.acmg.json",
@@ -161,15 +168,42 @@ def run_vcf_job(job: dict, progress: Progress) -> None:
     _run(["bcftools", "norm", "-m", "-any", "-f", C.FASTA, "-c", "w", "-Oz",
           "-o", work / "input.norm.vcf.gz", work / "input.chr.vcf"], log, C.VEP_ENV)
 
+    trio, annotate = None, work / "input.norm.vcf.gz"
+    trio_file = d / "input" / "trio.json"
+    if trio_file.exists():
+        parents = json.loads(trio_file.read_text())
+        names = [job["sample_id"], parents["father"], parents["mother"]]
+        samples = vcf_samples(work / "input.norm.vcf.gz", log)
+        missing = [s for s in names if s not in samples]
+        if missing:
+            raise ValueError(f"Trio analysis: the VCF has no sample {', '.join(missing)} "
+                             f"(its samples: {', '.join(samples) or 'none'}). Sample IDs must match the VCF header.")
+        progress("Trio: separating the proband's variants", 0.10)
+        annotate = work / "proband.vcf.gz"       # proband's own variant sites only (-c 1: at least one alt allele)
+        _run(["bcftools", "view", "-s", job["sample_id"], "-c", "1", "-Oz", "-o", annotate,
+              work / "input.norm.vcf.gz"], log, C.VEP_ENV)
+        trio = (work / "input.norm.vcf.gz", *names)
+
     progress("Annotating variants (VEP)", 0.15)
-    _run(vep_command(work / "input.norm.vcf.gz", work / "vep.vcf.gz", out / "vep_summary.html"), log, C.VEP_ENV)
+    _run(vep_command(annotate, work / "vep.vcf.gz", out / "vep_summary.html"), log, C.VEP_ENV)
 
     spliceai = None
     if C.SPLICEAI:
         progress("Splicing predictions (SpliceAI, rare variants only)", 0.40)
         spliceai = run_spliceai(work / "vep.vcf.gz", work, log)
 
-    classify_and_report(job, work / "vep.vcf.gz", out, log, progress, spliceai=spliceai)
+    classify_and_report(job, work / "vep.vcf.gz", out, log, progress, spliceai=spliceai, trio=trio)
+
+
+def vcf_samples(vcf: Path, log: Path) -> list[str]:
+    """Sample names in a VCF header (bcftools query -l)."""
+    result = subprocess.run(["bcftools", "query", "-l", str(vcf)], capture_output=True, text=True,
+                            env=_env(C.VEP_ENV))
+    if result.returncode != 0:
+        with open(log, "a") as fh:
+            fh.write(result.stderr)
+        raise RuntimeError("Could not read the VCF's sample names. See the job log.")
+    return result.stdout.split()
 
 
 # ------------------------------------------------------------------ FASTQ mode
