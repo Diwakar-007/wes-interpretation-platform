@@ -39,7 +39,8 @@ EXAMPLES = [
              "well-known variants (TP53, MTHFR). Shows how annotation-only ACMG rules treat textbook variants."},
 ]
 VALIDATION = [
-    "ACMG engine vs 22,672 ClinVar expert-panel variants: 97.4% precision for pathogenic calls, 7 benign variants called pathogenic.",
+    "ACMG engine vs 22,672 ClinVar expert-panel variants: 95.9% precision and 75.5% sensitivity for pathogenic calls; "
+    "9 benign variants called pathogenic.",
     "Variant calling vs GIAB HG002 truth (coding exons ≥ 20x): SNV F1 0.984, indel F1 0.928.",
     "CNV calling on GIAB exomes: 94–98% of simulated 3–5-exon deletions detected; single exons are less reliable "
     "(45% of deletions).",

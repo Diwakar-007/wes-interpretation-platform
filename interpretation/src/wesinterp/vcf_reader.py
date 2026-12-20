@@ -78,8 +78,23 @@ def read_vep_vcf(path: str | Path, pass_only: bool = True, picked_only: bool = T
         csq_raw = rec.INFO.get("CSQ")
         if not csq_raw:
             continue
-        for entry in csq_raw.split(","):
-            csq = dict(zip(fields, entry.split("|")))
+        entries = [dict(zip(fields, e.split("|"))) for e in csq_raw.split(",")]
+        for csq in entries:
             if picked_only and csq.get("PICK") != "1":
                 continue
+            if not csq.get("REVEL"):
+                csq["REVEL"] = shared_revel(csq, entries)
             yield variant_from_csq(rec.CHROM, rec.POS, rec.REF, rec.ALT[0], genotype, csq)
+
+
+def shared_revel(csq: dict[str, str], entries: list[dict[str, str]]) -> str:
+    """REVEL scores a genomic missense change, but VEP's REVEL plugin only fills it in for the Ensembl transcripts listed
+    in the REVEL file (an older Ensembl release). A newer MANE Select transcript then gets no score, which left ~21% of
+    missense variants in the ClinVar validation without PP3/BP4. Reuse the score from another transcript of the same
+    allele with the same amino-acid change."""
+    aa = csq.get("Amino_acids", "")
+    if "/" not in aa:
+        return ""
+    scores = [s for e in entries if e is not csq and e.get("Allele") == csq.get("Allele")
+              and e.get("Amino_acids") == aa and (s := _max_float(e.get("REVEL"))) is not None]
+    return str(max(scores)) if scores else ""

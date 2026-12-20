@@ -96,14 +96,15 @@ the input VCF is stripped, VEP runs without the ClinVar track, and PS1/PM5/PVS1 
 
 | ClinVar (3–4★) \ ExomeLens | P/LP | VUS | B/LB |
 |---|---:|---:|---:|
-| **P/LP** (12,845) | **9,530** | 3,308 | 7 |
-| **VUS** (4,083) | 347 | 3,462 | 274 |
-| **B/LB** (5,744) | 8 | 2,103 | **3,633** |
+| **P/LP** (12,845) | **9,701** | 3,137 | 7 |
+| **VUS** (4,083) | 404 | 3,258 | 421 |
+| **B/LB** (5,744) | 9 | 2,041 | **3,694** |
 
-- **Precision for P/LP: 96.4%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel agrees.
-- **Sensitivity for P/LP: 74.2%** overall, **93.8%** for truncating variants, 37.4% for missense.
-- **Benign variants called B/LB: 63.2%** (70.8% on the 2★ sample).
-- **Serious errors are rare:** 7 pathogenic variants were called benign and 8 benign variants were called pathogenic, out of 18,589.
+- **Precision for P/LP: 95.9%** (98.6% on the 2★ sample). When the engine calls a variant pathogenic, an expert panel
+  agrees. Most of the rest are expert-panel VUS rather than benign variants.
+- **Sensitivity for P/LP: 75.5%** overall, **93.8%** for truncating variants, 42.2% for missense.
+- **Benign variants called B/LB: 64.3%** (71.2% on the 2★ sample).
+- **Serious errors are rare:** out of 18,589 variants, 7 pathogenic variants were called benign and 9 benign variants were called pathogenic.
 
 **What validation changed.** The first version gated PVS1 on gnomAD LOEUF alone, which gave **10.4%** sensitivity.
 Validation showed that PVS1 never fired for BRCA1/2, CFTR, PAH or MLH1. These are recessive or adult-onset genes, so
@@ -126,9 +127,18 @@ c.-22-2A>C, GAA c.-32-2A>G). No validation variant changed, and HG002 is down to
 **Missense.** A ClinVar-derived hotspot rule (PM1) raised missense sensitivity from 26.1% to **37.3%**
 (2★ sample: 21.7% to 28.1%). It cost one more benign→pathogenic error, and 111 more expert-panel VUS were called
 P/LP, so precision went from 97.4% to 96.4%. Looser versions that let a few benign variants into the window gained
-another 1–2 points of sensitivity but added two more benign→pathogenic errors, so they were rejected. Missense
-variants stay hard for any annotation-only tool: their strongest evidence (functional assays, segregation, case
-counts) isn't in the VCF.
+another 1–2 points of sensitivity but added two more benign→pathogenic errors, so they were rejected.
+
+A missing-data bug was costing more. VEP's REVEL plugin only fills in the score for the Ensembl transcripts listed in
+the REVEL file, which comes from an older Ensembl release. When the MANE Select transcript is newer, it gets no score,
+even though REVEL scores the genomic change and not the transcript. This left 21% of missense variants without PP3 or
+BP4 (for example, PPT1 p.Leu222Pro, with REVEL 0.985 on four other transcripts). The engine now reuses the score from
+a transcript with the same amino-acid change. Missense sensitivity rose from 37.4% to **42.2%** and missense benign
+calls from 44.3% to 48.2%. One new benign→pathogenic error appeared: SCN1A p.Gly908Ser, with REVEL 0.978 next to
+pathogenic changes at the same residue.
+
+Missense variants stay hard for any annotation-only tool: their strongest evidence (functional assays, segregation,
+case counts) isn't in the VCF.
 
 **Splicing.** SpliceAI scores (17,862 rare variants, computed locally on CPU with a batched scorer that matches the
 official CLI) raised benign→B/LB from 47.8% to **51.3%** (2★ sample: 54.8% to 58.3%), mostly on intronic variants
@@ -217,7 +227,7 @@ Validating also found two bugs, both now fixed:
 
 ### Tests
 
-The CI runs on every push: 99 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 101 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
