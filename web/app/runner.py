@@ -123,7 +123,8 @@ def run_spliceai(vep_vcf: Path, work: Path, log: Path) -> Path:
 
 def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress: Progress,
                         sample_dir: Path | None = None, qc_sample: str | None = None,
-                        spliceai: Path | None = None) -> None:
+                        spliceai: Path | None = None, cnv: tuple[Path, Path] | None = None) -> None:
+    """cnv: (calls, qc) from cnv/exomedepth_call.R, classified together with the small variants."""
     progress("ACMG classification and gene ranking", 0.85)
     cmd = ["wesinterp", "classify", "--vcf", vep_vcf, "--loeuf", C.LOEUF, "--clinvar-index", C.CLINVAR_INDEX,
            "--hpo-dir", C.HPO_DIR, "--hpo-terms", job["hpo_terms"],
@@ -131,6 +132,9 @@ def classify_and_report(job: dict, vep_vcf: Path, out: Path, log: Path, progress
            "--candidates", out / "candidates.tsv", "--fasta", C.FASTA]
     if spliceai:
         cmd += ["--spliceai", spliceai]
+    if cnv:
+        cmd += ["--cnv", cnv[0], "--cnv-qc", cnv[1], "--cnv-targets", C.CNV_TARGETS, "--cnv-out", out / "cnv.tsv",
+                "--sex", job["sex"] or ""]
     _run(cmd, log, C.APP_ENV)
     progress("Generating report", 0.95)
     cmd = ["wesinterp", "report", "--json", out / "result.acmg.json",

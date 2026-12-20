@@ -38,6 +38,20 @@ def hg002_spliceai() -> Path | None:
         return SPLICEAI
     print(f"  note: {SPLICEAI} not found; classifying without SpliceAI", flush=True)
     return None
+
+def hg002_cnv(work: Path) -> tuple[Path, Path] | None:
+    """HG002's CNV calls against the GIAB panel, leaving HG002 itself out (as the pipeline's CNV_CALL does)."""
+    counts = C.CNV_PANEL / "HG002.counts.tsv"
+    if not (C.CNV and counts.exists()):
+        print("  note: CNV panel or HG002 counts not found; no CNVs", flush=True)
+        return None
+    calls, qc = work / "HG002.cnv.tsv", work / "HG002.cnv_qc.tsv"
+    subprocess.run([str(C.CNV_ENV / "bin" / "Rscript"), str(REPO / "cnv" / "exomedepth_call.R"), "--test", str(counts),
+                    "--sample", "HG002", "--sex", "Male", "--panel", str(C.CNV_PANEL), "--out", str(calls),
+                    "--qc", str(qc)], check=True)
+    return calls, qc
+
+
 BCFTOOLS = C.VEP_ENV / "bin" / "bcftools"
 GIAB_NOTE = "Real GIAB HG002 (NA24385) exome processed by this pipeline from FASTQ."
 
@@ -88,9 +102,9 @@ def build_demo() -> None:
 
 def build_hg002() -> None:
     job, t0 = JOBS["hg002"], time.time()
-    _, o, log = fresh(job)
+    work, o, log = fresh(job)
     classify_and_report(job, RUN / "vcf" / "HG002.vep.vcf.gz", o, log, progress, sample_dir=RUN,
-                        spliceai=hg002_spliceai())
+                        spliceai=hg002_spliceai(), cnv=hg002_cnv(work))
     write_job(job, t0)
 
 
@@ -113,7 +127,7 @@ def build_spiked() -> None:
     subprocess.run([str(BCFTOOLS), "sort", "-Oz", "-o", str(work / "merged.vep.vcf.gz"), str(merged)], check=True)
     merged.unlink()
     classify_and_report(job, work / "merged.vep.vcf.gz", o, log, progress, sample_dir=RUN, qc_sample="HG002",
-                        spliceai=hg002_spliceai())
+                        spliceai=hg002_spliceai(), cnv=hg002_cnv(work))
     write_job(job, t0)
 
 
