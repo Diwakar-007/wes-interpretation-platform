@@ -313,6 +313,16 @@ SPLICE_BP4_GUARDED = {"splice_donor_5th_base_variant", "splice_donor_region_vari
                       "splice_polypyrimidine_tract_variant"}
 
 
+def _missense_score(v: Variant, t) -> tuple[str, float, tuple, tuple] | None:
+    """(name, score, PP3 cut-offs strong->supporting, BP4 cut-offs strong->supporting) of the configured predictor."""
+    revel = ("REVEL", v.revel, (t.revel_pp3_strong, t.revel_pp3_moderate, t.revel_pp3_supporting),
+             (t.revel_bp4_strong, t.revel_bp4_moderate, t.revel_bp4_supporting))
+    am = ("AlphaMissense", v.am_score, (t.am_pp3_strong, t.am_pp3_moderate, t.am_pp3_supporting),
+          (t.am_bp4_strong, t.am_bp4_moderate, t.am_bp4_supporting))
+    order = {"revel": [revel], "alphamissense": [am], "revel_am": [revel, am]}[t.missense_predictor]
+    return next((p for p in order if p[1] is not None), None)
+
+
 def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
     """Computational evidence: REVEL for missense (Pejaver et al. 2022) and SpliceAI for splicing
     (Walker et al. 2023). PP3 is applied once, at the strongest level either predictor supports.
@@ -326,21 +336,20 @@ def pp3_bp4(v: Variant, ctx: Context) -> Evidence | None:
     t, sp = ctx.thresholds, v.spliceai
     splice_pp3 = sp is not None and sp >= t.spliceai_pp3 and not _has(v, LOF_CONSEQUENCES)
     splice_note = f"SpliceAI {v.spliceai_note}" if v.spliceai_note else f"SpliceAI {sp}"
-    if _is_missense(v) and v.revel is not None:
-        s = v.revel
-        for cut, strength in ((t.revel_pp3_strong, "Strong"), (t.revel_pp3_moderate, "Moderate"),
-                              (t.revel_pp3_supporting, "Supporting")):
+    pred = _missense_score(v, t) if _is_missense(v) else None
+    if pred is not None:
+        name, s, pp3, bp4 = pred
+        for cut, strength in zip(pp3, ("Strong", "Moderate", "Supporting")):
             if s >= cut:
-                return Evidence("PP3", strength, f"REVEL {s:.3f} >= {cut}")
+                return Evidence("PP3", strength, f"{name} {s:.3f} >= {cut}")
         if splice_pp3:
-            return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3} (REVEL {s:.3f})")
+            return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3} ({name} {s:.3f})")
         if sp is not None and sp > t.spliceai_bp4:
             return None             # protein effect predicted benign, but a splice effect is not excluded
-        for cut, strength in ((t.revel_bp4_strong, "Strong"), (t.revel_bp4_moderate, "Moderate"),
-                              (t.revel_bp4_supporting, "Supporting")):
+        for cut, strength in zip(bp4, ("Strong", "Moderate", "Supporting")):
             if s <= cut:
                 extra = f"; SpliceAI {sp:.2f} <= {t.spliceai_bp4}" if sp is not None else ""
-                return Evidence("BP4", strength, f"REVEL {s:.3f} <= {cut}{extra}")
+                return Evidence("BP4", strength, f"{name} {s:.3f} <= {cut}{extra}")
         return None
     if splice_pp3:
         return Evidence("PP3", "Supporting", f"{splice_note} >= {t.spliceai_pp3}")

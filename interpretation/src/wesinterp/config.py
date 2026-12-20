@@ -54,6 +54,18 @@ class Thresholds:
     revel_bp4_moderate: float = 0.183
     revel_bp4_strong: float = 0.016
 
+    # --- PP3 / BP4 from AlphaMissense (Bergquist et al. 2025, Genet Med 27:101402, Table 1). BP4 never reaches
+    # Strong (-1 disables it); the +3/-3 point intervals are used as Moderate, as for REVEL. ---
+    am_pp3_strong: float = 0.990
+    am_pp3_moderate: float = 0.906
+    am_pp3_supporting: float = 0.792
+    am_bp4_supporting: float = 0.169
+    am_bp4_moderate: float = 0.099
+    am_bp4_strong: float = -1.0
+    # which missense predictor gives PP3/BP4: "revel" (default), "alphamissense", or "revel_am" (REVEL, and
+    # AlphaMissense only where REVEL has no score). ClinGen asks for one tool chosen in advance, not the best of two.
+    missense_predictor: str = "revel"
+
     # --- SpliceAI, ClinGen SVI splicing subgroup (Walker et al. 2023, AJHG 110:1046) ---
     spliceai_pp3: float = 0.2   # >= : splicing impact predicted (PP3)
     spliceai_bp4: float = 0.1   # <= : no splicing impact predicted (BP4; required for BP7)

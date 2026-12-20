@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import json
 import sys
 from collections import Counter
@@ -169,6 +170,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
     )
     if getattr(args, "no_vcep", False):
         ctx.vcep = {}
+    predictor = getattr(args, "missense_predictor", "revel")
+    if predictor != ctx.thresholds.missense_predictor:
+        ctx.thresholds = dataclasses.replace(ctx.thresholds, missense_predictor=predictor)
     if not (lof_index and dosage):
         print("  note: ClinVar LoF index or ClinGen dosage list not found; PVS1 falls back to LOEUF only",
               file=sys.stderr)
@@ -328,6 +332,9 @@ def main(argv: list[str] | None = None) -> int:
                                    "check for PM4/BP3")
     c.add_argument("--no-vcep", action="store_true",
                    help="use the generic frequency cut-offs for all genes, not the ClinGen VCEP gene-specific ones")
+    c.add_argument("--missense-predictor", choices=["revel", "alphamissense", "revel_am"], default="revel",
+                   help="calibrated score for missense PP3/BP4: REVEL (default), AlphaMissense, or REVEL with "
+                        "AlphaMissense where REVEL has no score")
     c.add_argument("--cnv", help="ExomeDepth calls from cnv/exomedepth_call.R (enables CNV classification)")
     c.add_argument("--cnv-qc", help="QC table from cnv/exomedepth_call.R (calls are not reported if it fails)")
     c.add_argument("--cnv-targets", help="CNV target BED (gene models: in-frame fraction of intragenic deletions)")

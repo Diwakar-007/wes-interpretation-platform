@@ -58,7 +58,7 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | PM1 | Hotspot: ClinVar P/LP missense at ≥ 4 other residues within ±5 amino acids, and no benign missense in that window |
 | PM2_Supporting | Absent from gnomAD, or popmax AF below an **inheritance-aware** cut-off scaled to gnomAD v4: 0.01% for recessive genes, 0.001% otherwise |
 | PM4 / BP3 | In-frame indel or stop-loss / in-frame indel inside a tandem repeat of the reference (1–6 bp unit, ≥ 4 copies, ≥ 12 bp), which gets BP3 instead of PM4. Genes whose coding repeat expansions cause disease (PHOX2B, ARX, HTT, ATXNs, …) are exempt |
-| PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) for missense; **SpliceAI** (Walker 2023): ≥ 0.2 → PP3_Supporting, ≤ 0.1 → BP4_Supporting for intronic and splice-region variants, except donor +3..+6 and the polypyrimidine tract. Missense BP4 also needs SpliceAI ≤ 0.1 |
+| PP3 / BP4 | REVEL with Pejaver 2022 calibrated thresholds (Supporting / Moderate / Strong) for missense (AlphaMissense with the Bergquist 2025 thresholds is an option; see validation); **SpliceAI** (Walker 2023): ≥ 0.2 → PP3_Supporting, ≤ 0.1 → BP4_Supporting for intronic and splice-region variants, except donor +3..+6 and the polypyrimidine tract. Missense BP4 also needs SpliceAI ≤ 0.1 |
 | BA1 / BS1 | Popmax AF > 5% / above an **inheritance-aware** threshold (recessive 2%, dominant 0.1%); the ClinGen **BA1 exception list** (HFE p.Cys282Tyr, GJB2 p.Val37Ile, …) is exempt |
 | BP7 | Synonymous with SpliceAI ≤ 0.1, or outside the splice region when unscored |
 
@@ -218,6 +218,20 @@ variants inside such repeats (VWF p.Lys1408del, HNF4A p.Leu319dup) moved to VUS,
 repeat expansions cause disease (PHOX2B, ARX, HTT, …) keep the old rule, since ACMG limits BP3 to repeats without a
 known function.
 
+**AlphaMissense instead of REVEL: tested, not adopted.** ClinGen has calibrated AlphaMissense thresholds (Bergquist et
+al. 2025: PP3 ≥ 0.792 / 0.906 / 0.990, BP4 ≤ 0.169 / 0.099). On the same expert-panel set:
+
+| PP3/BP4 for missense | Precision (P/LP calls) | Pathogenic called benign | Missense pathogenic found | Missense benign found |
+|---|---:|---:|---:|---:|
+| REVEL (default) | 95.9% | 18 | 42.4% | 65.1% |
+| AlphaMissense | 96.7% | **29** | 31.9% | 76.8% |
+| REVEL, AlphaMissense where REVEL has no score | 95.9% | 19 | 43.0% | 65.8% |
+
+AlphaMissense makes more benign calls, but pathogenic missense variants called benign double (11 → 22). That is the
+error that matters most in a diagnostic report. The fallback adds one such error and lowers 2★ agreement slightly
+(70.7% → 70.2%). Both calibrations used ClinVar, so neither comparison is fully independent of this test set. REVEL stays
+the default; `--missense-predictor alphamissense|revel_am` selects the others.
+
 ### Variant calling vs GIAB HG002
 
 [`validation/giab/`](validation/giab/): the HG002 exome (Agilent SureSelect v5, HiSeq 2×125 bp, downsampled to 30 M read
@@ -306,7 +320,7 @@ The results cover HG002's 64,620 variants:
 
 ### Tests
 
-The CI runs on every push: 116 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 117 tests for the ACMG engine, CNV classification, trio inheritance, HPO ranking and report, 20 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 

@@ -164,6 +164,22 @@ def test_revel_indeterminate_range_gives_nothing(ctx):
     assert c.pp3_bp4(make_variant(revel=0.5), ctx) is None
 
 
+def test_missense_predictor_choice(ctx):
+    import dataclasses
+    v = make_variant(revel=0.5, am_score=0.995)
+    assert c.pp3_bp4(v, ctx) is None                                       # default: REVEL only
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, missense_predictor="alphamissense")
+    assert c.pp3_bp4(v, ctx).label == "PP3_Strong"
+    assert c.pp3_bp4(make_variant(am_score=0.95), ctx).label == "PP3_Moderate"
+    assert c.pp3_bp4(make_variant(am_score=0.80), ctx).label == "PP3"
+    assert c.pp3_bp4(make_variant(am_score=0.05), ctx).label == "BP4_Moderate"   # never BP4_Strong
+    assert c.pp3_bp4(make_variant(am_score=0.15), ctx).label == "BP4"
+    assert c.pp3_bp4(make_variant(am_score=0.5), ctx) is None
+    ctx.thresholds = dataclasses.replace(ctx.thresholds, missense_predictor="revel_am")
+    assert c.pp3_bp4(v, ctx) is None                                       # REVEL scored: AM not consulted
+    assert c.pp3_bp4(make_variant(revel=None, am_score=0.995), ctx).label == "PP3_Strong"
+
+
 # ---------------- PM4 / BP7
 def test_pm4_inframe_deletion(ctx):
     assert c.pm4(make_variant(consequence=["inframe_deletion"]), ctx).points == 2
