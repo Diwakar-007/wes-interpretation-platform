@@ -44,6 +44,9 @@ call_region <- function(idx, cols, label) {
                    correlation = cor(test$count[idx], reference), test_reads = sum(test$count[idx]),
                    reference_reads = sum(reference))
   cv <- ed@CNV.calls
+  # CallCNVs occasionally reports a segment whose Bayes factor is negative (the data favour normal copy number); these
+  # come with a read ratio that contradicts the call type (e.g. a "deletion" at ratio 1.2) and are dropped
+  if (!is.null(cv) && nrow(cv) > 0) cv <- cv[cv$BF > 0, ]
   if (is.null(cv) || nrow(cv) == 0) return(list(calls = empty, qc = qc))
   # ExomeDepth may reorder exons internally, so start.p/end.p are not indices into our table: map by coordinates
   sub <- test[idx, ]

@@ -176,9 +176,48 @@ Full results: [validation/giab/RESULTS.md](validation/giab/RESULTS.md).
   (query 2.44 vs truth 3.15), as expected for artifacts. The pipeline uses GATK hard filters because VQSR needs
   more samples than a single exome. That is the next thing to improve.
 
+### CNV calling on GIAB exomes
+
+[`validation/cnv/`](validation/cnv/RESULTS.md): four Agilent SureSelect v5 exomes from the same sequencing lane
+(HG002, its parents HG003 and HG004, and the unrelated HG005). All four are downsampled to the same depth and run
+through this pipeline. Each sample is called against the other three (leave-one-out). The autosomal correlation with
+the reference is 0.995–0.996 for every sample, well above the 0.97 QC cut-off.
+
+**Sensitivity on simulated CNVs.** Heterozygous deletions and duplications of 1–5 coding exons were planted in HG002's
+real exon counts, 100 per scenario:
+
+| Exons | Deletions detected | Duplications detected |
+|---|---:|---:|
+| 1 | 45% | 24% |
+| 2 | 81% | 56% |
+| 3 | **94%** | 73% |
+| 5 | **98%** | **94%** |
+
+Calls on the planted events covered exactly the planted exons for 44–91% of deletions and 19–62% of duplications. One
+extra call was made across all 800 events. Coverage matters most for small events: single-exon deletions are found 79%
+of the time in the best-covered third of exons, but only 20% in the worst-covered third.
+
+**Real CNVs.** Each sample has 91–164 calls. All four have calls at well-known common CNV genes: GSTM1, CFHR1/CFHR3,
+UGT2B28 and APOBEC3B in every sample, plus UGT2B17, LCE3B/C and LPA in some. HG004 and HG005 have read ratios near zero
+(0.08–0.16) at GSTM1 and UGT2B17, which is consistent with the common homozygous null genotypes. In HG002, 19% of
+autosomal calls are also called in a parent, against 6% in the unrelated HG005. All 164 of HG002's CNVs are classified
+as VUS, as expected for a healthy person.
+
+**What this means.** Multi-exon deletions are detected reliably. Single exons and small duplications are not: a negative
+result does not rule them out, and single-exon calls are flagged for confirmation (MLPA or qPCR). Most of HG002's calls
+are not seen in either parent. Many fall in segmental duplications and gene families (olfactory receptors, KIR, TRIM).
+They are best read as noise from a panel of only three references. A larger panel from the same kit would remove most
+of them.
+
+Validating also found two bugs, both now fixed:
+- ExomeDepth sometimes reports a call with a negative Bayes factor, meaning the read depth does not support it. One
+  example was a "deletion" of KIR2DL4/KIR3DL1 in HG002 at a read ratio of 1.06. Such calls are now dropped.
+- A copy-number estimate of 0 could appear next to a "heterozygous deletion" flag. The copy number and the flag now use
+  the same cut-off.
+
 ### Tests
 
-The CI runs on every push: 97 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
+The CI runs on every push: 99 tests for the ACMG engine, CNV classification, HPO ranking and report, 15 web API tests, and `nextflow lint`.
 
 ## Quick start (Ubuntu / WSL2)
 
@@ -227,7 +266,7 @@ Data lives outside the repository in `~/ngs-data/` (references, annotation, runs
 
 ## Design for a laptop
 
-The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
+The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 8 GB (with more, Windows pages WSL's memory out and BWA slows to a crawl):
 - HaplotypeCaller is scattered over balanced interval shards, with memory capped per task.
 - Classic `bwa mem` is used, with process labels sized for 8 threads.
 - All annotation is offline: VEP cache, tabix-indexed plugin files and local ClinVar indexes.
@@ -236,7 +275,8 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 12 GB:
 ## Limitations
 
 - CNVs are exon-level read-depth calls: they need a reference panel of the same capture kit (only Agilent SureSelect v5 is
-  provided, from 3 GIAB exomes), miss balanced and non-coding events, and are less reliable for single exons. Without a
+  provided, from 3 GIAB exomes), miss balanced and non-coding events, and are unreliable for single exons (45% of
+  single-exon deletions and 24% of single-exon duplications detected in simulation). Without a
   population CNV database, common benign CNVs are reported as VUS. VCF uploads cannot be analysed for CNVs.
 - No structural-variant, mitochondrial or repeat-expansion analysis.
 - SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.

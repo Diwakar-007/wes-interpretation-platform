@@ -103,6 +103,8 @@ def read_calls(path: str) -> list[CNVCall]:
     calls = []
     with open(path, newline="") as fh:
         for row in csv.DictReader(fh, delimiter="\t"):
+            if float(row["BF"]) <= 0:      # no support for a CNV (exomedepth_call.R drops these too)
+                continue
             calls.append(CNVCall(
                 chrom=row["chrom"], start=_int(row["start"]), end=_int(row["end"]), type=row["type"],
                 nexons=_int(row["nexons"]), bf=float(row["BF"]), ratio=float(row["reads_ratio"]),
@@ -238,7 +240,8 @@ def copy_number(call: CNVCall, sex: str = "") -> str:
     base = 1 if call.chrom == "chrX" and sex.lower() == "male" else 2
     cn = round(call.ratio * base)
     if call.type == "deletion":
-        cn = min(cn, base - 1)
+        # 0 copies only below the same ratio that flags a homozygous deletion, so the two never disagree
+        cn = 0 if base == 1 or call.ratio < HOMOZYGOUS_RATIO else 1
     else:
         cn = max(cn, base + 1)
     return f"{max(cn, 0)} (expected {base})"

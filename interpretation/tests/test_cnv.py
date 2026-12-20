@@ -109,6 +109,23 @@ def test_male_chrx_copy_number_and_hemizygous_flag():
     assert C.copy_number(call(exons("A", [1], 1), "duplication", 1.15)) == "3 (expected 2)"
 
 
+def test_copy_number_agrees_with_homozygous_flag():
+    # ratio 0.2 rounds to 0 copies, but is above the homozygous cut-off: one copy and a heterozygous flag
+    r = classify(call(exons("RECGENE", [2], 8), ratio=0.2), gene_modes={"RECGENE": {"AR"}})
+    assert r.copy_number == "1 (expected 2)" and any("heterozygous deletion" in f for f in r.flags)
+    r = classify(call(exons("RECGENE", [2], 8), ratio=0.1), gene_modes={"RECGENE": {"AR"}})
+    assert r.copy_number == "0 (expected 2)" and any("homozygous deletion" in f for f in r.flags)
+
+
+def test_calls_without_bayes_factor_support_are_skipped(tmp_path):
+    f = tmp_path / "c.tsv"
+    head = "chrom\tstart\tend\ttype\tnexons\tBF\treads_expected\treads_observed\treads_ratio\texons\treferences\n"
+    f.write_text(head + "chr1\t100\t500\tdeletion\t2\t12.5\t200\t100\t0.5\tA|T|1|3|99;A|T|2|3|99\tR1\n"
+                        "chr19\t100\t900\tdeletion\t3\t-129\t300\t318\t1.06\tB|T|1|3|99\tR1\n")
+    calls = C.read_calls(str(f))
+    assert [c.chrom for c in calls] == ["chr1"]
+
+
 def test_single_exon_call_flagged():
     assert any("single-exon" in f for f in classify(call(exons("OTHER", [2], 5))).flags)
 
