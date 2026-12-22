@@ -7,11 +7,13 @@ laid out like the API (`api/jobs/<id>/results.json`, ...). `app.js` switches to 
 `window.EXOMELENS_STATIC`.
 
 ```bash
-python deploy/static/make_examples.py      # demo, HG002, HG002 + spiked SCN1A (reuses the GIAB pipeline output)
+python deploy/static/make_examples.py      # demo, HG002, HG002 + spiked SCN1A, GIAB trio (reuses the GIAB pipeline output)
 bash deploy/static/serve_local.sh --keep   # export + preview at http://localhost:8020
 python deploy/publish.py static            # upload to the free static Space
 bash deploy/static/check_live.sh
 ```
+
+`bash deploy/static/release.sh` does the last three steps in one go (export, publish, check the live URL).
 
 ## Optional: live VCF upload (Docker Space, needs Hugging Face PRO)
 
