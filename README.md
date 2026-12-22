@@ -459,7 +459,7 @@ Samplesheet columns: `sample,fastq_1,fastq_2,sex,indication,hpo_terms` (HPO term
 | `validation/` | GIAB benchmark (`giab/`), ClinVar ACMG validation (`acmg/`), CNV panel and validation (`cnv/`), trio against GIAB truth (`trio/`), ClinGen VCEP tables (`vcep/`) |
 | `deploy/` | Static showcase export and Hugging Face publishing |
 | `docs/` | [Architecture diagrams](docs/architecture.md), screenshots |
-| `envs/` | Conda environments (`ngs`, `vep`, `wesapp`, `spliceai`, `cnv`) |
+| `envs/` | Conda environments: `ngs-tools.yml` (env `ngs`), `vep`, `wesapp`, `cnv`. The `spliceai` env is created by `scripts/setup/10_spliceai.sh` |
 | `scripts/` | Installation and data download (`setup/`), batched SpliceAI scorer, trio joint genotyping (`trio_genotype.sh`) |
 
 Data lives outside the repository in `~/ngs-data/` (references, annotation, runs, web jobs).
