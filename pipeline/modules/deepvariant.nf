@@ -2,8 +2,8 @@
 // On four GIAB exomes it beat GATK with tuned hard filters on SNV and indel F1 (validation/giab/deepvariant).
 // Runs the official Docker image (Docker must be available); the staged BAM and reference are mounted by their real
 // paths, because Nextflow stages inputs as symlinks. RefCall records (no variant) are dropped; the rest is split
-// and left-aligned like the GATK branch, so annotation sees the same kind of VCF. The gVCF is DeepVariant's own and
-// is not used by scripts/trio_genotype.sh (GATK joint genotyping needs HaplotypeCaller gVCFs).
+// and left-aligned like the GATK branch, so annotation sees the same kind of VCF. The gVCF is DeepVariant's own:
+// scripts/trio_genotype.sh joint-calls three of them with GLnexus (validation/trio).
 process DEEPVARIANT {
     tag "${meta.id}"
     label 'process_high'
