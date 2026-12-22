@@ -93,8 +93,9 @@ heterozygous deletion with a second variant in the same gene, is flagged for the
 
 ### Trio mode
 
-With the parents' gVCFs, the three samples are genotyped jointly (`scripts/trio_genotype.sh`: GATK CombineGVCFs +
-GenotypeGVCFs over the capture targets ± 100 bp), and every proband variant gets an inheritance label: paternal,
+With the parents' gVCFs, the three samples are genotyped jointly over the capture targets ± 100 bp
+(`scripts/trio_genotype.sh`: GATK CombineGVCFs + GenotypeGVCFs for HaplotypeCaller gVCFs, GLnexus for DeepVariant
+gVCFs; the caller is read from the gVCF headers). Every proband variant then gets an inheritance label: paternal,
 maternal, both parents, de novo, Mendelian error or unknown.
 
 | Rule | Detail |
@@ -322,7 +323,7 @@ HaplotypeCaller + filters:
 DeepVariant is more accurate on every sample, mostly through precision (HG002: 100 SNV false positives vs 246). It
 costs about twice the CPU time (49–70 min per exome on 4 cores; 57 min for HG002, vs about 25 min of wall time for the HaplotypeCaller
 shards), and its calling step peaked at 6.8 GB of memory, which is tight on an 8 GB WSL setup. GATK stays the default
-because trio mode needs GATK gVCFs (`scripts/trio_genotype.sh`); a DeepVariant trio would need GLnexus.
+for that cost. Trio mode works with either caller (see the trio results below).
 
 ### CNV calling on GIAB exomes
 
@@ -387,6 +388,27 @@ The results cover HG002's 64,620 variants:
   Sanger sequencing, which is why PM6 is used rather than PS2.
 - **Effect on classification.** No change to HG002's classifications without HPO terms (no PM6) and no PM3 (no recessive
   gene with a second, pathogenic variant in trans), as expected for a healthy individual.
+
+**Against GIAB truth, GATK vs DeepVariant.** [`validation/trio/`](validation/trio/RESULTS.md) scores both trios in
+the region all three GIAB benchmarks cover, within coding exons ± 10 bp (33.7 Mb). A true de novo is a variant in
+HG002's truth set and in neither parent's. There are 13, among them the DNMT3A p.Cys911Tyr likely-pathogenic call above.
+The labels are counted before the gnomAD and cluster filters.
+
+| | GATK trio | DeepVariant + GLnexus trio |
+|---|---:|---:|
+| Proband PASS calls (true) | 21,817 (21,665) | 21,869 (21,826) |
+| True de novo found | 12 of 13 | 12 of 13 |
+| False de novo calls | 3 | 2 |
+| Mendelian-error labels (none true) | 5 | 4 |
+| Unknown inheritance | 3.3% | 4.5% |
+| Joint genotyping time | 6.4 min | 1 min (+ 47–53 min DeepVariant per sample) |
+
+Both find the same 12 de novo variants. Both miss chr15:42147333, where the mother has only 4–5 reads. DeepVariant
+has more unknowns because it gives lower genotype qualities: 412 of its proband calls fall below the GQ ≥ 20 bar
+(GATK: 199). The bar was not lowered for one caller. GLnexus's whole-exome preset (`DeepVariantWES`) did worse. It drops
+low-quality alleles seen in only one sample, which removed 241 proband calls (201 of them real) and 3 true de novo
+variants: 9 of 13 found, 1 false. The script therefore uses the `DeepVariant` preset (`GLNEXUS_CONFIG` overrides
+it). `scripts/trio_genotype.sh` reproduces both validation trios exactly (0 differing genotypes).
 
 ### Tests
 
@@ -454,11 +476,12 @@ The target machine is a 4-core / 16 GB laptop, with WSL2 limited to 8 GB (with m
 - No structural-variant, mitochondrial or repeat-expansion analysis.
 - SpliceAI runs on CPU (~75 variants a minute) and is optional (`--spliceai false` in the pipeline, `WES_SPLICEAI=0` in the web app); the hosted demo has no SpliceAI, so there non-canonical splice variants get no PP3.
 - SpliceAI misses deep-intronic pseudoexon variants, so a low score cannot rule out a splicing effect there.
-- Gene-specific ClinGen VCEP rules are applied only to allele frequency (BA1, BS1, PM2; 91 genes). Their changes to
-  PVS1, PP3, PM1 and other criteria are not, and the filtering allele frequency is estimated rather than read from
-  gnomAD.
-- Trio mode is command-line only and needs the parents' gVCFs from this pipeline. De novo calls are candidates, not
-  confirmed (no PS2), and segregation in larger families (PP1) is not scored.
+- Gene-specific ClinGen VCEP rules are applied only to allele frequency (BA1, BS1, PM2; 91 genes) and to which PM5
+  and PP2 strengths are allowed (132 genes). Their changes to PVS1, PP3, PM1 and other criteria are not, and the
+  filtering allele frequency is estimated rather than read from gnomAD.
+- Joint trio genotyping runs on the command line from the parents' gVCFs (the web app takes the resulting VCF). De
+  novo calls are candidates, not confirmed (no PS2), and segregation in larger families (PP1) is not scored. A de
+  novo variant where a parent has fewer than 10 reads is labelled unknown, not de novo (1 of 13 true ones in GIAB).
 
 ## Author
 
