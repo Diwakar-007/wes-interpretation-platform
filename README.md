@@ -49,6 +49,9 @@ FASTQ ─► fastp ─► bwa mem ─► MarkDuplicates ─► BQSR ─► Haplo
 | **Report** | Jinja2 + WeasyPrint PDF: primary findings, evidence tables, carrier findings, QC, methods, limitations |
 | **Web app** (`web/`) | FastAPI + SQLite job queue + background worker; vanilla-JS single-page UI (upload, HPO autocomplete, results, evidence drawer) |
 
+How the components connect, with diagrams of the pipeline, the ACMG engine and the validation harness:
+[docs/architecture.md](docs/architecture.md).
+
 ### ACMG criteria automated
 
 | Criterion | Rule |
@@ -453,9 +456,11 @@ Samplesheet columns: `sample,fastq_1,fastq_2,sex,indication,hpo_terms` (HPO term
 | `interpretation/` | `wesinterp` Python package: VCF reader, ACMG criteria and classifier, CNV classification, HPO, prioritisation, report |
 | `cnv/` | Exon targets from MANE (`make_targets.py`), ExomeDepth counting and calling (R) |
 | `web/` | FastAPI app, job queue, runner, static UI, API tests |
-| `validation/` | GIAB benchmark (`giab/`), ClinVar ACMG validation (`acmg/`), CNV panel and validation (`cnv/`) |
+| `validation/` | GIAB benchmark (`giab/`), ClinVar ACMG validation (`acmg/`), CNV panel and validation (`cnv/`), trio against GIAB truth (`trio/`), ClinGen VCEP tables (`vcep/`) |
+| `deploy/` | Static showcase export and Hugging Face publishing |
+| `docs/` | [Architecture diagrams](docs/architecture.md), screenshots |
 | `envs/` | Conda environments (`ngs`, `vep`, `wesapp`, `spliceai`, `cnv`) |
-| `scripts/setup/` | Installation and data download scripts |
+| `scripts/` | Installation and data download (`setup/`), batched SpliceAI scorer, trio joint genotyping (`trio_genotype.sh`) |
 
 Data lives outside the repository in `~/ngs-data/` (references, annotation, runs, web jobs).
 
